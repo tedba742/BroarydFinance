@@ -1,0 +1,165 @@
+import {
+  useBuffett, useCurrencies, useRegime,
+  useCape, useMarginDebt, useFedFunds, useCentralBanks, useCommodities,
+  useM2, useDXY, useSentiment, useCreditHealth,
+} from "../api/macro";
+import BuffettCard from "../components/macro/BuffettCard";
+import CurrencyGrid from "../components/macro/CurrencyGrid";
+import RegimePanel from "../components/macro/RegimePanel";
+import CapeCard from "../components/macro/CapeCard";
+import MarginDebtCard from "../components/macro/MarginDebtCard";
+import FedFundsCard from "../components/macro/FedFundsCard";
+import CentralBankCard from "../components/macro/CentralBankCard";
+import CommodityPanel from "../components/macro/CommodityPanel";
+import M2Card from "../components/macro/M2Card";
+import DXYCard from "../components/macro/DXYCard";
+import SentimentCard from "../components/macro/SentimentCard";
+import CreditHealthCard from "../components/macro/CreditHealthCard";
+import SectionHeader from "../components/shared/SectionHeader";
+import LoadingSpinner from "../components/shared/LoadingSpinner";
+import ErrorBanner from "../components/shared/ErrorBanner";
+import "./Page.css";
+
+export default function MacroPage() {
+  const regime = useRegime();
+  const cape = useCape();
+  const buffett = useBuffett();
+  const m2 = useM2();
+  const fedFunds = useFedFunds();
+  const dxy = useDXY();
+  const centralBanks = useCentralBanks();
+  const marginDebt = useMarginDebt();
+  const sentiment = useSentiment();
+  const creditHealth = useCreditHealth();
+  const commodities = useCommodities();
+  const currencies = useCurrencies();
+
+  return (
+    <div className="page">
+      <SectionHeader
+        title="Macro Dashboard"
+        subtitle="The complete macro picture. Liquidity, valuation, sentiment, and risk — everything Druckenmiller and Munger watch."
+      />
+
+      <section className="page__section">
+        <h3 className="page__section-title">Macro Regime</h3>
+        <p className="page__section-subtitle">
+          Combines VIX, credit spreads, and yield curve into a single risk signal.
+        </p>
+        {regime.isLoading && <LoadingSpinner />}
+        {regime.error && <ErrorBanner message="Failed to load regime data." />}
+        {regime.data && <RegimePanel data={regime.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">M2 Money Supply</h3>
+        <p className="page__section-subtitle">
+          Druckenmiller's #1 indicator. "It's all about liquidity." M2 expansion = bull, contraction = bear.
+        </p>
+        {m2.isLoading && <LoadingSpinner />}
+        {m2.error && <ErrorBanner message="Failed to load M2 data." />}
+        {m2.data && <M2Card data={m2.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">DXY Dollar Index</h3>
+        <p className="page__section-subtitle">
+          Strong dollar = tight global conditions. Weak dollar = liquidity tailwind for risk assets and EM.
+        </p>
+        {dxy.isLoading && <LoadingSpinner />}
+        {dxy.error && <ErrorBanner message="Failed to load DXY data." />}
+        {dxy.data && <DXYCard data={dxy.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Shiller CAPE Ratio</h3>
+        <p className="page__section-subtitle">
+          Cyclically adjusted P/E for the S&P 500. The best single long-term valuation metric.
+        </p>
+        {cape.isLoading && <LoadingSpinner />}
+        {cape.error && <ErrorBanner message="Failed to load CAPE data." />}
+        {cape.data && <CapeCard data={cape.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Buffett Indicator</h3>
+        <p className="page__section-subtitle">
+          Total US market cap / GDP. Warren Buffett's favourite single measure of market valuation.
+        </p>
+        {buffett.isLoading && <LoadingSpinner />}
+        {buffett.error && <ErrorBanner message="Failed to load Buffett Indicator." />}
+        {buffett.data && <BuffettCard data={buffett.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Fed Funds Rate</h3>
+        <p className="page__section-subtitle">
+          The most important interest rate in the world. Drives all asset prices.
+        </p>
+        {fedFunds.isLoading && <LoadingSpinner />}
+        {fedFunds.error && <ErrorBanner message="Failed to load fed funds data." />}
+        {fedFunds.data && <FedFundsCard data={fedFunds.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Central Bank Balance Sheets</h3>
+        <p className="page__section-subtitle">
+          Fed + ECB total assets. QE expands, QT contracts. Liquidity drives markets.
+        </p>
+        {centralBanks.isLoading && <LoadingSpinner />}
+        {centralBanks.error && <ErrorBanner message="Failed to load central bank data." />}
+        {centralBanks.data && <CentralBankCard data={centralBanks.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Margin Debt</h3>
+        <p className="page__section-subtitle">
+          FINRA margin debt growth rate. Rapid leverage buildup precedes crashes.
+        </p>
+        {marginDebt.isLoading && <LoadingSpinner />}
+        {marginDebt.error && <ErrorBanner message="Failed to load margin debt data." />}
+        {marginDebt.data && <MarginDebtCard data={marginDebt.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Economic Sentiment</h3>
+        <p className="page__section-subtitle">
+          Consumer confidence + industrial output. Extreme pessimism is a contrarian buy signal.
+        </p>
+        {sentiment.isLoading && <LoadingSpinner />}
+        {sentiment.error && <ErrorBanner message="Failed to load sentiment data." />}
+        {sentiment.data && <SentimentCard data={sentiment.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Credit Health</h3>
+        <p className="page__section-subtitle">
+          Munger: "Show me the incentives and I'll show you the outcome." Watch the debt.
+        </p>
+        {creditHealth.isLoading && <LoadingSpinner />}
+        {creditHealth.error && <ErrorBanner message="Failed to load credit health data." />}
+        {creditHealth.data && <CreditHealthCard data={creditHealth.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Commodities</h3>
+        <p className="page__section-subtitle">
+          Copper/Gold ratio signals growth vs safety. Oil affects inflation and earnings.
+        </p>
+        {commodities.isLoading && <LoadingSpinner />}
+        {commodities.error && <ErrorBanner message="Failed to load commodity data." />}
+        {commodities.data && <CommodityPanel data={commodities.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Currencies</h3>
+        <p className="page__section-subtitle">
+          Major FX pairs vs USD. Currency moves affect cross-border returns.
+        </p>
+        {currencies.isLoading && <LoadingSpinner />}
+        {currencies.error && <ErrorBanner message="Failed to load currency data." />}
+        {currencies.data && <CurrencyGrid currencies={currencies.data.currencies} />}
+      </section>
+    </div>
+  );
+}

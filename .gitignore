@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+*.egg
+.pytest_cache/
+
+# Env
+.env
+*.env.local
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Backend cache
+backend/.cache/
+
+# Börsdata data files (user-provided, may contain paid data)
+backend/Borsdata_*.csv
+backend/Borsdata_*.xlsx
+backend/data/Borsdata_*.csv
+backend/data/Borsdata_*.xlsx
+
+# Claude
+.claude/

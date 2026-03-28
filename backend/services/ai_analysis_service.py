@@ -1,0 +1,227 @@
+"""
+AI Macro Analysis — gathers all macro data and asks a local Ollama model
+to produce an investment outlook.
+
+Requires: Ollama running at localhost:11434 with a model pulled.
+"""
+import logging
+from datetime import date
+
+import httpx
+from cachetools import TTLCache
+
+from services.regime_service import get_regime
+from services.cape_service import get_cape
+from services.buffett_service import get_buffett_indicator
+from services.fed_funds_service import get_fed_funds
+from services.central_bank_service import get_central_banks
+from services.margin_debt_service import get_margin_debt
+from services.m2_service import get_m2
+from services.dxy_service import get_dxy
+from services.sentiment_service import get_sentiment
+from services.credit_health_service import get_credit_health
+from services.commodity_service import get_commodities
+from services.currency_service import get_all_currencies
+from services.borsdata_service import get_all_companies
+
+logger = logging.getLogger(__name__)
+
+_cache: TTLCache = TTLCache(maxsize=2, ttl=1800)  # 30 min cache
+
+OLLAMA_URL = "http://localhost:11434/api/generate"
+MODEL = "gemma2:9b"
+
+
+async def _gather_macro_snapshot() -> str:
+    """Collect all macro data into a text snapshot for the prompt."""
+    try:
+        regime = await get_regime()
+        cape = await get_cape()
+        buffett = await get_buffett_indicator()
+        fed = await get_fed_funds()
+        cb = await get_central_banks()
+        md = await get_margin_debt()
+        m2 = await get_m2()
+        dxy = await get_dxy()
+        sent = await get_sentiment()
+        credit = await get_credit_health()
+        comm = await get_commodities()
+        fx = await get_all_currencies()
+    except Exception as e:
+        logger.error("Failed to gather macro data: %s", e)
+        return "Error gathering macro data."
+
+    lines = [
+        f"=== MACRO SNAPSHOT — {date.today().isoformat()} ===",
+        "",
+        "## Market Regime",
+        f"Overall: {regime.get('regime', '?')} — {regime.get('regime_description', '')}",
+        f"VIX: {regime.get('vix')} ({regime.get('vix_signal')})",
+        f"HY Credit Spread: {regime.get('hy_spread')}% ({regime.get('hy_signal')})",
+        f"Yield Curve 2Y/10Y Spread: {regime.get('yield_spread')}% ({regime.get('yield_spread_signal')})",
+        "",
+        "## Valuation",
+        f"Shiller CAPE: {cape.get('ratio')}x (signal: {cape.get('signal')}, historical mean: {cape.get('mean')}x)",
+        f"Buffett Indicator: {buffett.get('ratio')}% (signal: {buffett.get('signal')})",
+        f"  US Market Cap: ${buffett.get('market_cap_t')}T | GDP: ${buffett.get('gdp_t')}T",
+        "",
+        "## Monetary Policy & Liquidity",
+        f"Fed Funds Rate: {fed.get('rate')}% (trend: {fed.get('trend')})",
+        f"M2 Money Supply: ${m2.get('level_t')}T (YoY: {m2.get('yoy_pct')}%, signal: {m2.get('signal')})",
+        f"DXY Dollar Index: {dxy.get('level')} (signal: {dxy.get('signal')})",
+        f"  DXY changes — 1D: {dxy.get('change_1d')}%, 1W: {dxy.get('change_1w')}%, 1M: {dxy.get('change_1m')}%, 3M: {dxy.get('change_3m')}%",
+        f"Fed Balance Sheet: ${cb.get('fed', {}).get('current_t')}T (from peak: {cb.get('fed', {}).get('from_peak_pct')}%, 1Y: {cb.get('fed', {}).get('change_1y_pct')}%)",
+        f"ECB Balance Sheet: €{cb.get('ecb', {}).get('current_t')}T (from peak: {cb.get('ecb', {}).get('from_peak_pct')}%, 1Y: {cb.get('ecb', {}).get('change_1y_pct')}%)",
+        "",
+        "## Leverage & Speculation",
+        f"Margin Debt: ${md.get('level_bn')}B (YoY: {md.get('yoy_change_pct')}%, QoQ: {md.get('qoq_change_pct')}%, signal: {md.get('signal')})",
+        "",
+        "## Economic Sentiment",
+        f"Consumer Sentiment (UMich): {sent.get('consumer_sentiment', {}).get('value')} ({sent.get('consumer_sentiment', {}).get('signal')})",
+        f"Industrial Production: {sent.get('industrial_production', {}).get('value')} (YoY: {sent.get('industrial_production', {}).get('yoy_pct')}%, signal: {sent.get('industrial_production', {}).get('signal')})",
+        "",
+        "## Credit Health",
+        f"Corporate Debt: ${credit.get('corporate_debt', {}).get('level_t')}T (QoQ: {credit.get('corporate_debt', {}).get('qoq_pct')}%, YoY: {credit.get('corporate_debt', {}).get('yoy_pct')}%, 5Y: {credit.get('corporate_debt', {}).get('change_5y_pct')}%)",
+        f"Household Debt Service: {credit.get('household_debt', {}).get('value')}% of income ({credit.get('household_debt', {}).get('signal')}, peak: {credit.get('household_debt', {}).get('peak')}%)",
+        "",
+        "## Commodities",
+        f"Copper/Gold Ratio: {comm.get('copper_gold_ratio')} ({comm.get('cg_signal')})",
+        f"Copper: ${comm.get('copper_price')} | Gold: ${comm.get('gold_price')}",
+        f"WTI Oil: ${comm.get('wti', {}).get('price')} (1D: {comm.get('wti', {}).get('change_1d')}%, 1M: {comm.get('wti', {}).get('change_1m')}%)",
+        f"Brent Oil: ${comm.get('brent', {}).get('price')} (1D: {comm.get('brent', {}).get('change_1d')}%, 1M: {comm.get('brent', {}).get('change_1m')}%)",
+        "",
+        "## Currencies",
+    ]
+    for pair in fx:
+        lines.append(f"{pair.get('flag', '')} {pair.get('pair')}: {pair.get('rate')} (1D: {pair.get('change_1d')}%, 1W: {pair.get('change_1w')}%, 1M: {pair.get('change_1m')}%)")
+
+    # Stock market data from Börsdata
+    companies = get_all_companies()
+    if companies:
+        # Deduplicate by name (keep highest market cap share class)
+        seen: dict[str, dict] = {}
+        for c in companies:
+            name = c.get("name", "")
+            cap = c.get("market_cap_bn") or 0
+            if name not in seen or cap > (seen[name].get("market_cap_bn") or 0):
+                seen[name] = c
+        unique = list(seen.values())
+
+        # Sort by market cap, take top 30
+        by_cap = sorted(unique, key=lambda c: c.get("market_cap_bn") or 0, reverse=True)
+        top = by_cap[:30]
+
+        # Aggregate stats (use companies with reasonable P/E and market cap > 1B to avoid noise)
+        total = len(unique)
+        large = [c for c in unique if (c.get("market_cap_bn") or 0) >= 1]
+        with_pe = [c for c in large if c.get("pe_ratio") is not None and 0 < c["pe_ratio"] < 200]
+        avg_pe = round(sum(c["pe_ratio"] for c in with_pe) / len(with_pe), 1) if with_pe else None
+        with_div = [c for c in large if c.get("dividend_yield") is not None and c["dividend_yield"] > 0]
+        avg_div = round(sum(c["dividend_yield"] for c in with_div) / len(with_div), 1) if with_div else None
+        with_3m = [c for c in large if c.get("price_change_3m") is not None]
+        avg_3m = round(sum(c["price_change_3m"] for c in with_3m) / len(with_3m), 1) if with_3m else None
+        with_1y = [c for c in large if c.get("price_change_1y") is not None]
+        avg_1y = round(sum(c["price_change_1y"] for c in with_1y) / len(with_1y), 1) if with_1y else None
+        positive_3m = len([c for c in with_3m if c["price_change_3m"] > 0])
+        breadth_3m = round(positive_3m / len(with_3m) * 100, 1) if with_3m else None
+
+        lines.extend([
+            "",
+            "## Stock Market (Börsdata Universe)",
+            f"Total companies: {total}",
+            f"Average P/E (excl. outliers): {avg_pe}x" if avg_pe else "",
+            f"Average Dividend Yield: {avg_div}%" if avg_div else "",
+            f"Average 3M price change: {avg_3m}% | Average 1Y: {avg_1y}%",
+            f"Market breadth (% positive 3M): {breadth_3m}%",
+            "",
+            "### Top 30 Companies by Market Cap",
+        ])
+
+        for c in top:
+            cap = c.get("market_cap_bn")
+            cap_str = f"${cap:.0f}B" if cap and cap < 1000 else f"${cap/1000:.1f}T" if cap else "?"
+            pe = c.get("pe_ratio")
+            pe_str = f"P/E:{pe:.1f}x" if pe else "P/E:—"
+            div = c.get("dividend_yield")
+            div_str = f"Div:{div:.1f}%" if div else "Div:—"
+            chg3m = c.get("price_change_3m")
+            chg3m_str = f"3M:{chg3m:+.1f}%" if chg3m is not None else "3M:—"
+            chg1y = c.get("price_change_1y")
+            chg1y_str = f"1Y:{chg1y:+.1f}%" if chg1y is not None else "1Y:—"
+            lines.append(f"  {c.get('name', '?')} | {cap_str} | {pe_str} | {div_str} | {chg3m_str} | {chg1y_str}")
+
+    return "\n".join(lines)
+
+
+SYSTEM_PROMPT = """You are a senior macro investment strategist in the style of Stanley Druckenmiller and Charlie Munger.
+You analyze macro data with clarity, conviction, and intellectual honesty.
+
+Your analysis should:
+1. Identify the 3-5 most important signals in the data and explain WHY they matter
+2. Assess the current macro regime (risk-on, risk-off, transition)
+3. Highlight any divergences or contradictions between indicators
+4. Provide actionable implications for portfolio positioning (equities, bonds, commodities, cash)
+5. Comment on the stock market data — average valuations, market breadth, and any standout companies from the top 30
+6. Flag the biggest risks that could change the outlook
+7. Rate your overall conviction level (low/medium/high)
+
+Be direct. No hedging with "it depends" — take a view. Use plain language.
+Format your response with clear markdown headers."""
+
+
+async def generate_analysis() -> dict:
+    """Generate AI macro analysis using Ollama."""
+    if "analysis" in _cache:
+        return _cache["analysis"]
+
+    snapshot = await _gather_macro_snapshot()
+
+    prompt = f"""{SYSTEM_PROMPT}
+
+Here is today's macro data:
+
+{snapshot}
+
+Provide your macro analysis and investment outlook."""
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as c:
+            r = await c.post(OLLAMA_URL, json={
+                "model": MODEL,
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": 0.3,
+                    "num_predict": 2048,
+                },
+            })
+            if r.status_code != 200:
+                return {
+                    "analysis": None,
+                    "error": f"Ollama returned status {r.status_code}. Is Ollama running?",
+                    "snapshot": snapshot,
+                }
+            data = r.json()
+            analysis = data.get("response", "")
+    except httpx.ConnectError:
+        return {
+            "analysis": None,
+            "error": "Could not connect to Ollama at localhost:11434. Is it running? Start with: ollama serve",
+            "snapshot": snapshot,
+        }
+    except Exception as e:
+        return {
+            "analysis": None,
+            "error": f"Ollama error: {str(e)}",
+            "snapshot": snapshot,
+        }
+
+    result = {
+        "analysis": analysis,
+        "error": None,
+        "model": MODEL,
+        "date": date.today().isoformat(),
+        "snapshot": snapshot,
+    }
+    _cache["analysis"] = result
+    return result

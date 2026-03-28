@@ -1,0 +1,83 @@
+.erp-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: border-color 0.15s;
+}
+
+.erp-panel:hover {
+  border-color: var(--bg-hover);
+  border-left-color: inherit;
+}
+
+.erp-panel__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.erp-panel__flag { font-size: 18px; }
+
+.erp-panel__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex: 1;
+}
+
+.erp-panel__erp {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.erp-panel__erp-value {
+  font-size: 32px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.erp-panel__erp-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.erp-panel__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.erp-panel__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.erp-panel__metric-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.erp-panel__metric-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.erp-panel__badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 20px;
+}
