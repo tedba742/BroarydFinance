@@ -292,9 +292,50 @@ export function useLabor() {
   });
 }
 
-// AI Analysis
+// AI Analysis — Macro
+export interface MacroAnalysisData {
+  analysis: string | null;
+  error: string | null;
+  model?: string;
+  date?: string;
+  snapshot?: string;
+}
+
+// AI Analysis — Structured Stock
+export interface StockAnalysisResult {
+  company_name: string;
+  revenue_growth?: string;
+  margin_trends?: string;
+  bull_case?: string;
+  bear_case?: string;
+  key_risks?: string[];
+  valuation_summary?: string;
+  alternative_data_insights?: string;
+  management_tone?: string;
+  insider_activity?: string;
+  analyst_consensus?: string;
+  competitive_moat?: string;
+  catalyst_timeline?: string;
+  cross_source_contradictions?: string;
+  verdict?: string;
+  conviction?: string;
+  verdict_reasoning?: string;
+  sources?: string[];
+  raw_analysis?: string;
+  parse_error?: boolean;
+}
+
+export interface StockAnalysisData {
+  stocks: StockAnalysisResult[];
+  error: string | null;
+  model?: string;
+  date?: string;
+}
+
+// Combined (backward compat)
 export interface AnalysisData {
   analysis: string | null;
+  stocks?: StockAnalysisResult[];
   error: string | null;
   model?: string;
   date?: string;

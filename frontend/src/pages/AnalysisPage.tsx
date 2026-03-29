@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
-import type { AnalysisData } from "../api/macro";
+import type {
+  MacroAnalysisData,
+  StockAnalysisData,
+  StockAnalysisResult,
+} from "../api/macro";
 import { BASE } from "../api/queryClient";
 import SectionHeader from "../components/shared/SectionHeader";
 import LoadingSpinner from "../components/shared/LoadingSpinner";
@@ -10,33 +14,67 @@ import "./AnalysisPage.css";
 
 export default function AnalysisPage() {
   const location = useLocation();
-  const passedStockIds: string[] = (location.state as { stockIds?: string[] })?.stockIds ?? [];
+  const passedStockIds: string[] =
+    (location.state as { stockIds?: string[] })?.stockIds ?? [];
 
   const [stockIds, setStockIds] = useState<string[]>(passedStockIds);
-  const [data, setData] = useState<AnalysisData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const runAnalysis = async () => {
-    setLoading(true);
-    setError(null);
+  // Macro state
+  const [macroData, setMacroData] = useState<MacroAnalysisData | null>(null);
+  const [macroLoading, setMacroLoading] = useState(false);
+  const [macroError, setMacroError] = useState<string | null>(null);
+
+  // Stock state
+  const [stockData, setStockData] = useState<StockAnalysisData | null>(null);
+  const [stockLoading, setStockLoading] = useState(false);
+  const [stockError, setStockError] = useState<string | null>(null);
+
+  const runMacro = async () => {
+    setMacroLoading(true);
+    setMacroError(null);
     try {
-      const res = await fetch(`${BASE}/api/analysis`, {
+      const res = await fetch(`${BASE}/api/analysis/macro`, { method: "POST" });
+      if (!res.ok) throw new Error(`API error ${res.status}`);
+      const result: MacroAnalysisData = await res.json();
+      if (result.error) setMacroError(result.error);
+      setMacroData(result);
+    } catch (e) {
+      setMacroError(
+        e instanceof Error ? e.message : "Failed to generate macro analysis"
+      );
+    } finally {
+      setMacroLoading(false);
+    }
+  };
+
+  const runStocks = async () => {
+    if (stockIds.length === 0) return;
+    setStockLoading(true);
+    setStockError(null);
+    try {
+      const res = await fetch(`${BASE}/api/analysis/stocks`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ stock_ids: stockIds }),
       });
       if (!res.ok) throw new Error(`API error ${res.status}`);
-      const result: AnalysisData = await res.json();
-      if (result.error) {
-        setError(result.error);
-      }
-      setData(result);
+      const result: StockAnalysisData = await res.json();
+      if (result.error) setStockError(result.error);
+      setStockData(result);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to generate analysis");
+      setStockError(
+        e instanceof Error ? e.message : "Failed to generate stock analysis"
+      );
     } finally {
-      setLoading(false);
+      setStockLoading(false);
     }
+  };
+
+  const runBoth = async () => {
+    // Fire both in parallel
+    const macroP = runMacro();
+    const stockP = stockIds.length > 0 ? runStocks() : Promise.resolve();
+    await Promise.all([macroP, stockP]);
   };
 
   const removeStock = (id: string) => {
@@ -46,11 +84,12 @@ export default function AnalysisPage() {
   return (
     <div className="page">
       <SectionHeader
-        title="AI Macro Analysis"
-        subtitle="Local AI analysis powered by Ollama. Gathers all macro data and generates an investment outlook grounded in Graham, Klarman, Fisher, Malkiel, and Graham & Dodd."
+        title="AI Investment Analysis"
+        subtitle="Split-call architecture: macro and stock analyses run independently via Ollama. Structured output with cross-source signal comparison."
       />
 
       <section className="page__section">
+        {/* Stock selection tags */}
         {stockIds.length > 0 && (
           <div className="analysis-stocks">
             <span className="analysis-stocks__label">Selected stocks:</span>
@@ -76,51 +115,101 @@ export default function AnalysisPage() {
           </div>
         )}
 
+        {/* Action buttons */}
         <div className="analysis-controls">
           <button
             className="analysis-btn"
-            onClick={runAnalysis}
-            disabled={loading}
+            onClick={runMacro}
+            disabled={macroLoading || stockLoading}
           >
-            {loading
-              ? "Analyzing..."
-              : stockIds.length > 0
-                ? `Analyze Macro + ${stockIds.length} Stock${stockIds.length > 1 ? "s" : ""}`
-                : "Generate Macro Analysis"}
+            {macroLoading ? "Analyzing..." : "Run Macro Analysis"}
           </button>
-          {data?.model && (
+
+          {stockIds.length > 0 && (
+            <button
+              className="analysis-btn analysis-btn--stock"
+              onClick={runStocks}
+              disabled={macroLoading || stockLoading}
+            >
+              {stockLoading
+                ? "Researching..."
+                : `Analyze ${stockIds.length} Stock${stockIds.length > 1 ? "s" : ""}`}
+            </button>
+          )}
+
+          {stockIds.length > 0 && (
+            <button
+              className="analysis-btn analysis-btn--both"
+              onClick={runBoth}
+              disabled={macroLoading || stockLoading}
+            >
+              Run Both
+            </button>
+          )}
+
+          {(macroData?.model || stockData?.model) && (
             <span className="analysis-meta">
-              Model: {data.model} | {data.date}
+              Model: {macroData?.model || stockData?.model} |{" "}
+              {macroData?.date || stockData?.date}
             </span>
           )}
         </div>
 
-        {loading && (
+        {/* Loading states */}
+        {macroLoading && (
           <div className="analysis-loading">
             <LoadingSpinner />
             <p className="analysis-loading__text">
-              {stockIds.length > 0
-                ? `Researching ${stockIds.length} stock${stockIds.length > 1 ? "s" : ""} (web search + AI extraction), gathering macro data, and generating analysis... This may take 1-3 minutes.`
-                : "Gathering macro data and running AI analysis... This may take 30-60 seconds."}
+              Gathering macro data and running AI analysis... ~30-60 seconds.
             </p>
           </div>
         )}
 
-        {error && <ErrorBanner message={error} />}
+        {stockLoading && (
+          <div className="analysis-loading">
+            <LoadingSpinner />
+            <p className="analysis-loading__text">
+              Deep-researching {stockIds.length} stock
+              {stockIds.length > 1 ? "s" : ""} across 8 dimensions (financials,
+              earnings calls, news, insiders, competition, alternative data,
+              social sentiment, risks), compressing research, and generating
+              structured analysis... This may take 3-6 minutes per stock.
+            </p>
+          </div>
+        )}
 
-        {data?.analysis && (
+        {/* Errors */}
+        {macroError && <ErrorBanner message={macroError} />}
+        {stockError && <ErrorBanner message={stockError} />}
+
+        {/* Macro results */}
+        {macroData?.analysis && (
           <div className="analysis-result">
+            <h2 className="analysis-result__title">Macro Analysis</h2>
             <div
               className="analysis-content"
-              dangerouslySetInnerHTML={{ __html: markdownToHtml(data.analysis) }}
+              dangerouslySetInnerHTML={{
+                __html: markdownToHtml(macroData.analysis),
+              }}
             />
           </div>
         )}
 
-        {data?.snapshot && (
+        {/* Stock results — structured cards */}
+        {stockData?.stocks && stockData.stocks.length > 0 && (
+          <div className="analysis-stock-results">
+            <h2 className="analysis-result__title">Stock Analyses</h2>
+            {stockData.stocks.map((stock, i) => (
+              <StockCard key={stock.company_name || i} stock={stock} />
+            ))}
+          </div>
+        )}
+
+        {/* Raw snapshot */}
+        {macroData?.snapshot && (
           <details className="analysis-snapshot">
-            <summary>View raw data sent to AI</summary>
-            <pre className="analysis-snapshot__pre">{data.snapshot}</pre>
+            <summary>View raw macro data sent to AI</summary>
+            <pre className="analysis-snapshot__pre">{macroData.snapshot}</pre>
           </details>
         )}
       </section>
@@ -128,7 +217,146 @@ export default function AnalysisPage() {
   );
 }
 
-/** Minimal markdown → HTML (headers, bold, lists, paragraphs). */
+/* ------------------------------------------------------------------ */
+/* Structured stock card                                               */
+/* ------------------------------------------------------------------ */
+
+function StockCard({ stock }: { stock: StockAnalysisResult }) {
+  // If JSON parse failed, show raw
+  if (stock.parse_error && stock.raw_analysis) {
+    return (
+      <div className="stock-card">
+        <div className="stock-card__header">
+          <h3>{stock.company_name}</h3>
+        </div>
+        <div
+          className="analysis-content"
+          dangerouslySetInnerHTML={{
+            __html: markdownToHtml(stock.raw_analysis),
+          }}
+        />
+      </div>
+    );
+  }
+
+  const verdictClass =
+    stock.verdict === "BUY"
+      ? "stock-card__verdict--buy"
+      : stock.verdict === "AVOID"
+        ? "stock-card__verdict--avoid"
+        : "stock-card__verdict--hold";
+
+  return (
+    <div className="stock-card">
+      <div className="stock-card__header">
+        <h3>{stock.company_name}</h3>
+        {stock.verdict && (
+          <span className={`stock-card__verdict ${verdictClass}`}>
+            {stock.verdict}
+            {stock.conviction && (
+              <span className="stock-card__conviction">
+                {" "}
+                ({stock.conviction})
+              </span>
+            )}
+          </span>
+        )}
+      </div>
+
+      {stock.verdict_reasoning && (
+        <p className="stock-card__reasoning">{stock.verdict_reasoning}</p>
+      )}
+
+      <div className="stock-card__grid">
+        <CardField label="Revenue Growth" value={stock.revenue_growth} />
+        <CardField label="Margin Trends" value={stock.margin_trends} />
+        <CardField label="Valuation" value={stock.valuation_summary} />
+        <CardField label="Competitive Moat" value={stock.competitive_moat} />
+        <CardField label="Management Tone" value={stock.management_tone} />
+        <CardField label="Insider Activity" value={stock.insider_activity} />
+        <CardField label="Analyst Consensus" value={stock.analyst_consensus} />
+        <CardField
+          label="Alternative Data"
+          value={stock.alternative_data_insights}
+        />
+        <CardField
+          label="Upcoming Catalysts"
+          value={stock.catalyst_timeline}
+        />
+      </div>
+
+      {/* Bull vs Bear */}
+      <div className="stock-card__cases">
+        <div className="stock-card__case stock-card__case--bull">
+          <h4>Bull Case</h4>
+          <p>{stock.bull_case || "—"}</p>
+        </div>
+        <div className="stock-card__case stock-card__case--bear">
+          <h4>Bear Case</h4>
+          <p>{stock.bear_case || "—"}</p>
+        </div>
+      </div>
+
+      {/* Risks */}
+      {stock.key_risks && stock.key_risks.length > 0 && (
+        <div className="stock-card__risks">
+          <h4>Key Risks</h4>
+          <ul>
+            {stock.key_risks.map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Contradictions */}
+      {stock.cross_source_contradictions &&
+        stock.cross_source_contradictions !== "Data unavailable" && (
+          <div className="stock-card__contradictions">
+            <h4>Signal Contradictions</h4>
+            <p>{stock.cross_source_contradictions}</p>
+          </div>
+        )}
+
+      {/* Sources */}
+      {stock.sources && stock.sources.length > 0 && (
+        <details className="stock-card__sources">
+          <summary>
+            {stock.sources.length} source{stock.sources.length > 1 ? "s" : ""}
+          </summary>
+          <ul>
+            {stock.sources.map((s, i) => (
+              <li key={i} className="stock-card__source-url">
+                {s}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function CardField({
+  label,
+  value,
+}: {
+  label: string;
+  value?: string;
+}) {
+  if (!value || value === "Data unavailable") return null;
+  return (
+    <div className="stock-card__field">
+      <span className="stock-card__field-label">{label}</span>
+      <p className="stock-card__field-value">{value}</p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Minimal markdown → HTML                                             */
+/* ------------------------------------------------------------------ */
+
 function markdownToHtml(md: string): string {
   return md
     .replace(/&/g, "&amp;")
@@ -139,8 +367,8 @@ function markdownToHtml(md: string): string {
     .replace(/^# (.+)$/gm, '<h2 class="analysis-h2">$1</h2>')
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/\*(.+?)\*/g, "<em>$1</em>")
-    .replace(/^- (.+)$/gm, '<li>$1</li>')
-    .replace(/(<li>.*<\/li>\n?)+/g, '<ul>$&</ul>')
+    .replace(/^- (.+)$/gm, "<li>$1</li>")
+    .replace(/(<li>.*<\/li>\n?)+/g, "<ul>$&</ul>")
     .replace(/\n{2,}/g, "</p><p>")
     .replace(/^/, "<p>")
     .replace(/$/, "</p>")

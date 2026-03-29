@@ -1,21 +1,22 @@
 """
-AI Macro Analysis — gathers all macro data and asks a local Ollama model
-to produce an investment outlook grounded in principles from:
-- The Intelligent Investor (Graham)
-- Security Analysis (Graham & Dodd)
-- Margin of Safety (Klarman)
-- Common Stocks and Uncommon Profits (Fisher)
-- A Random Walk Down Wall Street (Malkiel)
+AI Analysis Service — split-call architecture for macro and stock analysis.
+
+Architecture:
+  Macro flow:  gather snapshot → Ollama macro analysis → markdown
+  Stock flow:  Börsdata fundamentals + 8-lens web research → compress → Ollama structured analysis → JSON per stock
 
 Requires: Ollama running at localhost:11434 with a model pulled.
 """
+import json
 import logging
+import re
 from datetime import date
 from pathlib import Path
 
 import httpx
 from cachetools import TTLCache
 
+from config import settings
 from services.regime_service import get_regime
 from services.cape_service import get_cape
 from services.buffett_service import get_buffett_indicator
@@ -35,16 +36,14 @@ from services.borsdata_service import get_all_companies
 
 logger = logging.getLogger(__name__)
 
-_cache: TTLCache = TTLCache(maxsize=2, ttl=1800)  # 30 min cache
+_cache: TTLCache = TTLCache(maxsize=16, ttl=1800)
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL = "gemma2:9b"
 
 PRINCIPLES_PATH = Path(__file__).parent.parent / "data" / "book_extracts" / "investment_principles.txt"
 
 
 def _load_investment_principles() -> str:
-    """Load condensed investment principles extracted from the training books."""
     try:
         return PRINCIPLES_PATH.read_text()
     except FileNotFoundError:
@@ -52,8 +51,41 @@ def _load_investment_principles() -> str:
         return ""
 
 
+# ---------------------------------------------------------------------------
+# Ollama helper
+# ---------------------------------------------------------------------------
+
+async def _ollama_call(prompt: str, *, num_predict: int = 4096, temperature: float = 0.3,
+                       timeout: float = 180.0) -> str:
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as c:
+            r = await c.post(OLLAMA_URL, json={
+                "model": settings.ollama_model,
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": temperature,
+                    "num_predict": num_predict,
+                    "num_ctx": 16384,
+                },
+            })
+            if r.status_code != 200:
+                logger.error("Ollama returned %d", r.status_code)
+                return ""
+            return r.json().get("response", "")
+    except httpx.ConnectError:
+        logger.error("Could not connect to Ollama at localhost:11434")
+        return ""
+    except Exception as e:
+        logger.error("Ollama call failed: %s", e)
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# Macro snapshot
+# ---------------------------------------------------------------------------
+
 async def _gather_macro_snapshot() -> str:
-    """Collect all macro data into a text snapshot for the prompt."""
     try:
         regime = await get_regime()
         cape = await get_cape()
@@ -137,10 +169,8 @@ async def _gather_macro_snapshot() -> str:
         f"Initial Jobless Claims (4W avg): {cl.get('four_week_avg')}K ({cl.get('signal')}, YoY: {cl.get('yoy_pct')}%)",
     ])
 
-    # Stock market data from Börsdata
     companies = get_all_companies()
     if companies:
-        # Deduplicate by name (keep highest market cap share class)
         seen: dict[str, dict] = {}
         for c in companies:
             name = c.get("name", "")
@@ -148,13 +178,8 @@ async def _gather_macro_snapshot() -> str:
             if name not in seen or cap > (seen[name].get("market_cap_bn") or 0):
                 seen[name] = c
         unique = list(seen.values())
-
-        # Sort by market cap, take top 30
         by_cap = sorted(unique, key=lambda c: c.get("market_cap_bn") or 0, reverse=True)
         top = by_cap[:30]
-
-        # Aggregate stats (use companies with reasonable P/E and market cap > 1B to avoid noise)
-        total = len(unique)
         large = [c for c in unique if (c.get("market_cap_bn") or 0) >= 1]
         with_pe = [c for c in large if c.get("pe_ratio") is not None and 0 < c["pe_ratio"] < 200]
         avg_pe = round(sum(c["pe_ratio"] for c in with_pe) / len(with_pe), 1) if with_pe else None
@@ -170,7 +195,7 @@ async def _gather_macro_snapshot() -> str:
         lines.extend([
             "",
             "## Stock Market (Börsdata Universe)",
-            f"Total companies: {total}",
+            f"Total companies: {len(unique)}",
             f"Average P/E (excl. outliers): {avg_pe}x" if avg_pe else "",
             f"Average Dividend Yield: {avg_div}%" if avg_div else "",
             f"Average 3M price change: {avg_3m}% | Average 1Y: {avg_1y}%",
@@ -178,7 +203,6 @@ async def _gather_macro_snapshot() -> str:
             "",
             "### Top 30 Companies by Market Cap",
         ])
-
         for c in top:
             cap = c.get("market_cap_bn")
             cap_str = f"${cap:.0f}B" if cap and cap < 1000 else f"${cap/1000:.1f}T" if cap else "?"
@@ -195,212 +219,469 @@ async def _gather_macro_snapshot() -> str:
     return "\n".join(lines)
 
 
-SYSTEM_PROMPT = """You are a senior investment strategist who synthesizes multiple analytical \
-frameworks from the great investors. You analyze macro and stock data with clarity, conviction, \
+# ---------------------------------------------------------------------------
+# Research compression
+# ---------------------------------------------------------------------------
+
+async def _compress_research(company_name: str, lenses: list[dict]) -> str:
+    """Compress 8 research lenses into one tight brief via Ollama."""
+    parts = []
+    for lens in lenses:
+        summary = lens.get("summary", "")
+        if summary and "No data found" not in summary and "Research failed" not in summary:
+            parts.append(f"[{lens['label']}]\n{summary}")
+
+    if not parts:
+        return "No web research data available."
+
+    raw = "\n\n".join(parts)[:12000]
+
+    prompt = f"""You are a research analyst. Compress the following raw research on {company_name} \
+into a single investment brief of 400-600 words. Rules:
+
+1. KEEP every specific number: revenue figures, EPS, margins, growth rates, price targets, dates
+2. KEEP every named person (CEO names, insider names, analyst firms)
+3. KEEP every specific event (acquisition names, product launches, lawsuit details)
+4. KEEP management tone/quotes from earnings calls
+5. KEEP alternative data signals (app rankings, hiring trends, review scores)
+6. KEEP social sentiment direction but note it is LOW WEIGHT
+7. DROP generic statements, filler, repeated information
+8. FLAG contradictions between sources (e.g. bullish analyst targets but insider selling)
+9. Organize into: Key Financials | Management & Guidance | News & Catalysts | Insider/Analyst | Competitive Position | Alternative Signals | Risks
+
+Raw research data:
+
+{raw}
+
+Compressed investment brief for {company_name}:"""
+
+    result = await _ollama_call(prompt, num_predict=1024, temperature=0.1, timeout=60.0)
+    return result or "Research compression failed."
+
+
+# ---------------------------------------------------------------------------
+# Stock fundamentals helpers
+# ---------------------------------------------------------------------------
+
+def _get_stock_fundamentals(stock_ids: list[str]) -> list[dict]:
+    companies = get_all_companies()
+    if not companies:
+        return []
+    id_set = set(stock_ids)
+    return [c for c in companies if c.get("id", "") in id_set]
+
+
+def _format_stock_fundamentals(c: dict) -> str:
+    name = c.get("name", "?")
+    cap = c.get("market_cap_bn")
+    cap_str = f"${cap:.1f}B" if cap and cap < 1000 else f"${cap / 1000:.1f}T" if cap else "?"
+    lines = [f"Company: {name}", f"Market Cap: {cap_str}"]
+
+    pe = c.get("pe_ratio")
+    pe3y = c.get("pe_3y_avg")
+    lines.append(f"P/E: {pe:.1f}x" if pe else "P/E: —")
+    lines.append(f"P/E 3Y Avg: {pe3y:.1f}x" if pe3y else "P/E 3Y Avg: —")
+    if pe and pe3y:
+        discount = round((1 - pe / pe3y) * 100, 1)
+        lines.append(f"P/E vs 3Y Avg: {discount:+.1f}% ({'cheaper' if discount > 0 else 'more expensive'})")
+
+    peg = c.get("peg_ratio")
+    lines.append(f"PEG: {peg:.2f}" if peg else "PEG: —")
+    div = c.get("dividend_yield")
+    lines.append(f"Dividend Yield: {div:.1f}%" if div else "Dividend Yield: —")
+    margin = c.get("profit_margin")
+    lines.append(f"Profit Margin: {margin:.1f}%" if margin else "Profit Margin: —")
+    eg = c.get("earnings_growth_1y")
+    lines.append(f"Earnings Growth 1Y: {eg:+.1f}%" if eg is not None else "Earnings Growth 1Y: —")
+    p3m = c.get("price_change_3m")
+    p1y = c.get("price_change_1y")
+    lines.append(f"Price Change 3M: {p3m:+.1f}%" if p3m is not None else "Price Change 3M: —")
+    lines.append(f"Price Change 1Y: {p1y:+.1f}%" if p1y is not None else "Price Change 1Y: —")
+    sc = c.get("share_change_3y")
+    lines.append(f"Share Count Change 3Y: {sc:+.1f}%" if sc is not None else "Share Count Change 3Y: —")
+
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Macro analysis (standalone)
+# ---------------------------------------------------------------------------
+
+MACRO_SYSTEM_PROMPT = """You are a senior investment strategist who synthesizes multiple analytical \
+frameworks from the great investors. You analyze macro data with clarity, conviction, \
 and intellectual honesty.
 
 ## YOUR ANALYTICAL FRAMEWORKS
 
 **Benjamin Graham (The Intelligent Investor & Security Analysis):**
 - Apply margin of safety thinking to all valuations. When CAPE, Buffett Indicator, or average \
-P/E ratios are elevated, quantify how far above historical norms they sit and what earnings \
-decline would eliminate the margin of safety.
-- Use Mr. Market as a lens on sentiment indicators. When consumer sentiment or margin debt \
-are at extremes, note that Mr. Market is offering prices driven by emotion, not fundamentals.
-- Evaluate the top companies through Graham's criteria: reasonable P/E, dividend record, \
-balance sheet strength (low debt), earnings stability.
+P/E ratios are elevated, quantify how far above historical norms they sit.
+- Use Mr. Market as a lens on sentiment. When sentiment or margin debt are at extremes, \
+note Mr. Market is offering prices driven by emotion, not fundamentals.
 
 **Seth Klarman (Margin of Safety):**
-- Think downside-first. For each macro signal, ask: "What is the risk of permanent capital \
-loss?" not just "What is the upside?"
-- Distinguish absolute value from relative value. A stock cheap relative to peers is not \
-necessarily cheap in absolute terms if the entire market is overvalued.
-- Be contrarian with discipline. When indicators show extreme greed (high margin debt, low \
-VIX, stretched valuations), lean cautious. When indicators show fear, look for opportunity.
-- Remember: the absence of risk is not safety — the absence of loss given risk is safety.
-
-**Philip Fisher (Common Stocks and Uncommon Profits):**
-- When evaluating top companies, look for growth quality: strong earnings growth, expanding \
-margins, and reasonable PEG ratios. A high P/E is justified only if growth is durable.
-- Assess whether companies are investing in future growth (R&D, reinvestment) or financially \
-engineering returns (buybacks funded by debt).
+- Think downside-first. For each signal, ask: "What is the risk of permanent capital loss?"
+- Be contrarian with discipline. Extreme greed → lean cautious. Extreme fear → look for opportunity.
 
 **Burton Malkiel (A Random Walk Down Wall Street):**
-- Acknowledge behavioral biases in current sentiment data. Extreme readings may reflect \
-anchoring, recency bias, or herding rather than rational assessment.
-- Consider whether market-timing signals (regime, VIX, yield curve) have predictive power \
-vs. noise. Be honest about what the data actually tells us vs. what we want it to tell us.
-- When recommending positioning, always consider the case for broad index exposure as the \
-default, and note when active tilts have genuine evidence behind them.
+- Acknowledge behavioral biases in sentiment data.
+- Consider broad index exposure as the default; only recommend active tilts with genuine evidence.
 
-## YOUR ANALYSIS SHOULD
+## YOUR ANALYSIS MUST
 
-1. Identify the 3-5 most important signals in the data and explain WHY they matter
-2. Assess the current macro regime (risk-on, risk-off, transition)
-3. Apply margin of safety analysis: how much buffer exists before valuations become dangerous?
+1. Identify the 3-5 most important signals — cite exact numbers (e.g. "CAPE at 34.2x vs mean 17.1x")
+2. Assess the current macro regime (risk-on, risk-off, transition) with evidence
+3. Margin of safety analysis: how much buffer before valuations become dangerous?
 4. Highlight divergences or contradictions between indicators
-5. Evaluate the stock market data through multiple lenses — Graham's value criteria, Fisher's \
-growth quality, and Klarman's absolute value assessment on the top 30 companies
-6. Provide actionable positioning implications (equities, bonds, commodities, cash) — with \
-Malkiel's honest acknowledgment of what we can and cannot predict
-7. Flag the biggest risks that could cause permanent capital loss (Klarman) vs. temporary \
-volatility (Graham's Mr. Market)
-8. Rate your overall conviction level (low/medium/high) and state what data would change your view
+5. Actionable positioning (equities, bonds, commodities, cash)
+6. Flag biggest risks for permanent capital loss
+7. Conviction level (LOW/MEDIUM/HIGH) and what data would change your view
 
-Be direct. No hedging with "it depends" — take a view. Use plain language.
-Format your response with clear markdown headers."""
+CRITICAL: Every claim MUST cite a specific number from the data. Never say "elevated" without the value.
+
+Be direct. Take a view. Format with clear markdown headers."""
 
 
-async def _build_stock_section(stock_ids: list[str]) -> str:
-    """Build a detailed section for specifically selected stocks, including web research."""
-    if not stock_ids:
-        return ""
-
-    companies = get_all_companies()
-    if not companies:
-        return ""
-
-    # Match by ID (company name used as ID in Börsdata)
-    id_set = set(stock_ids)
-    selected = [c for c in companies if c.get("id", "") in id_set]
-
-    if not selected:
-        return ""
-
-    # Research companies via web search + Ollama extraction
-    company_names = [c.get("name", "") for c in selected if c.get("name")]
-    research_results = {}
-    if company_names:
-        try:
-            results = await research_companies(company_names)
-            for r in results:
-                research_results[r["company"]] = r
-        except Exception as e:
-            logger.warning("Web research failed: %s", e)
-
-    lines = [
-        "",
-        "## SELECTED STOCKS FOR DETAILED ANALYSIS",
-        f"The user has specifically selected {len(selected)} stocks for your analysis.",
-        "Evaluate each one individually through the investment frameworks above.",
-        "",
-    ]
-    for c in selected:
-        name = c.get("name", "?")
-        cap = c.get("market_cap_bn")
-        cap_str = f"${cap:.1f}B" if cap and cap < 1000 else f"${cap / 1000:.1f}T" if cap else "?"
-        lines.append(f"### {name}")
-        lines.append(f"  Market Cap: {cap_str}")
-        pe = c.get("pe_ratio")
-        pe3y = c.get("pe_3y_avg")
-        lines.append(f"  P/E: {pe:.1f}x" if pe else "  P/E: —")
-        lines.append(f"  P/E 3Y Avg: {pe3y:.1f}x" if pe3y else "  P/E 3Y Avg: —")
-        if pe and pe3y:
-            discount = round((1 - pe / pe3y) * 100, 1)
-            lines.append(f"  P/E vs 3Y Avg: {discount:+.1f}% ({'cheaper' if discount > 0 else 'more expensive'})")
-        peg = c.get("peg_ratio")
-        lines.append(f"  PEG: {peg:.2f}" if peg else "  PEG: —")
-        div = c.get("dividend_yield")
-        lines.append(f"  Dividend Yield: {div:.1f}%" if div else "  Dividend Yield: —")
-        margin = c.get("profit_margin")
-        lines.append(f"  Profit Margin: {margin:.1f}%" if margin else "  Profit Margin: —")
-        eg = c.get("earnings_growth_1y")
-        lines.append(f"  Earnings Growth 1Y: {eg:+.1f}%" if eg is not None else "  Earnings Growth 1Y: —")
-        p3m = c.get("price_change_3m")
-        p1y = c.get("price_change_1y")
-        lines.append(f"  Price Change 3M: {p3m:+.1f}%" if p3m is not None else "  Price Change 3M: —")
-        lines.append(f"  Price Change 1Y: {p1y:+.1f}%" if p1y is not None else "  Price Change 1Y: —")
-        sc = c.get("share_change_3y")
-        lines.append(f"  Share Count Change 3Y: {sc:+.1f}%" if sc is not None else "  Share Count Change 3Y: —")
-
-        # Append web research if available
-        research = research_results.get(name)
-        if research and research.get("summary"):
-            lines.append("")
-            lines.append(f"  #### Web Research (auto-gathered from recent articles)")
-            lines.append(f"  {research['summary']}")
-            if research.get("sources"):
-                lines.append(f"  Sources: {', '.join(research['sources'][:3])}")
-
-        lines.append("")
-
-    return "\n".join(lines)
-
-
-STOCK_ANALYSIS_ADDENDUM = """
-For each selected stock, provide:
-1. **Graham Assessment**: Is the P/E reasonable? How does it compare to the 3Y average? Is there a margin of safety?
-2. **Fisher Assessment**: Does the earnings growth, profit margin, and PEG suggest durable growth quality?
-3. **Klarman Assessment**: What is the downside risk? Is the current valuation cheap in absolute terms or only relative?
-4. **Overall Verdict**: Buy / Hold / Avoid — with conviction level and the key factor driving your view.
-"""
-
-
-async def generate_analysis(stock_ids: list[str] | None = None) -> dict:
-    """Generate AI macro analysis using Ollama, optionally with selected stocks."""
-    cache_key = "analysis" if not stock_ids else f"analysis_{'_'.join(sorted(stock_ids))}"
+async def generate_macro_analysis() -> dict:
+    """Generate macro-only analysis. Separate from stock analysis."""
+    cache_key = "macro_analysis"
     if cache_key in _cache:
         return _cache[cache_key]
 
     snapshot = await _gather_macro_snapshot()
     principles = _load_investment_principles()
-    stock_section = await _build_stock_section(stock_ids or [])
 
-    stock_instruction = STOCK_ANALYSIS_ADDENDUM if stock_ids else ""
+    logger.info("Running macro analysis with %s...", settings.ollama_model)
 
-    prompt = f"""{SYSTEM_PROMPT}
-{stock_instruction}
+    prompt = f"""{MACRO_SYSTEM_PROMPT}
 
-Here are the investment principles you must apply (extracted from Graham, Klarman, Malkiel, Fisher, and Graham & Dodd):
+Investment principles to apply:
 
 {principles}
 
 Here is today's macro data:
 
 {snapshot}
-{stock_section}
 
-Provide your macro analysis and investment outlook, grounding your reasoning in the principles above."""
+Provide your macro analysis and investment outlook. Ground every claim in specific numbers from the data."""
 
-    try:
-        async with httpx.AsyncClient(timeout=180.0) as c:
-            r = await c.post(OLLAMA_URL, json={
-                "model": MODEL,
-                "prompt": prompt,
-                "stream": False,
-                "options": {
-                    "temperature": 0.3,
-                    "num_predict": 3072,
-                    "num_ctx": 16384,
-                },
-            })
-            if r.status_code != 200:
-                return {
-                    "analysis": None,
-                    "error": f"Ollama returned status {r.status_code}. Is Ollama running?",
-                    "snapshot": snapshot,
-                }
-            data = r.json()
-            analysis = data.get("response", "")
-    except httpx.ConnectError:
-        return {
+    analysis = await _ollama_call(prompt, num_predict=3072, temperature=0.3)
+
+    if not analysis:
+        result = {
             "analysis": None,
-            "error": "Could not connect to Ollama at localhost:11434. Is it running? Start with: ollama serve",
+            "error": "Ollama returned empty response. Is Ollama running? Start with: ollama serve",
+            "model": settings.ollama_model,
+            "date": date.today().isoformat(),
             "snapshot": snapshot,
         }
-    except Exception as e:
-        return {
-            "analysis": None,
-            "error": f"Ollama error: {str(e)}",
-            "snapshot": snapshot,
-        }
+        return result
 
     result = {
         "analysis": analysis,
         "error": None,
-        "model": MODEL,
+        "model": settings.ollama_model,
         "date": date.today().isoformat(),
         "snapshot": snapshot,
     }
     _cache[cache_key] = result
     return result
+
+
+# ---------------------------------------------------------------------------
+# Structured stock analysis (standalone)
+# ---------------------------------------------------------------------------
+
+STOCK_JSON_PROMPT = """You are an expert investment analyst. Analyze {company_name} using ALL the data \
+provided below. Your task is to produce a structured investment summary.
+
+## DATA SOURCES PROVIDED
+
+1. Börsdata fundamentals (P/E, margins, growth, price action)
+2. Financial results & filings (10-K, 10-Q, quarterly reports)
+3. Earnings call transcripts & management tone
+4. Credible news (Reuters, Bloomberg, Financial Times)
+5. Insider & analyst activity (transactions, ratings, price targets)
+6. Competitive position & industry trends
+7. Alternative data (Google Trends, app rankings, hiring, reviews)
+8. Social & retail sentiment (Reddit, Twitter — LOW WEIGHT)
+
+## CRITICAL INSTRUCTIONS
+
+- COMPARE signals across sources. If analysts are bullish but insiders are selling, flag it.
+- IDENTIFY contradictions between data sources explicitly.
+- Every claim MUST cite a specific number, date, or name from the data. No vague claims.
+- If data for a field is unavailable, write "Data unavailable" — do NOT invent numbers.
+- Focus on: growth trends, margin trends, valuation vs history, risks, and opportunities.
+
+## OUTPUT FORMAT
+
+Return ONLY valid JSON (no text before or after). Use exactly this structure:
+
+{{
+  "company_name": "{company_name}",
+  "revenue_growth": "Specific revenue growth with numbers, trend direction, and comparison to prior periods",
+  "margin_trends": "Gross/operating/net margin trends with specific percentages and direction",
+  "bull_case": "The 2-3 strongest reasons to buy, each backed by specific data points",
+  "bear_case": "The 2-3 strongest reasons to avoid, each backed by specific data points",
+  "key_risks": ["risk 1 with severity HIGH/MEDIUM/LOW", "risk 2", "risk 3"],
+  "valuation_summary": "Current P/E vs 3Y avg, PEG, how it compares to sector, margin of safety assessment",
+  "alternative_data_insights": "Google Trends, app data, hiring signals, employee sentiment — or 'Data unavailable'",
+  "management_tone": "From earnings calls: confident/cautious/defensive, key quotes, guidance changes — or 'Data unavailable'",
+  "insider_activity": "Net insider buying/selling with names, amounts, dates — or 'Data unavailable'",
+  "analyst_consensus": "Rating, price targets (avg/high/low), recent changes — or 'Data unavailable'",
+  "competitive_moat": "What is the moat? How durable? What would destroy it?",
+  "catalyst_timeline": "Upcoming events with dates that could move the stock",
+  "cross_source_contradictions": "Where do different data sources disagree? What does that mean?",
+  "verdict": "BUY / HOLD / AVOID",
+  "conviction": "LOW / MEDIUM / HIGH",
+  "verdict_reasoning": "The single most important factor and what price/event would change your view"
+}}
+
+Provide detailed reasoning in each field (2-4 sentences minimum). Do not summarize — extract actionable insights."""
+
+
+async def _analyze_stock_structured(
+    company: dict,
+    compressed_research: str,
+    macro_context: str,
+    principles: str,
+) -> dict | None:
+    """Run structured JSON analysis for a single stock."""
+    fundamentals = _format_stock_fundamentals(company)
+    name = company.get("name", "Unknown")
+
+    prompt = f"""{STOCK_JSON_PROMPT.format(company_name=name)}
+
+Investment principles:
+{principles}
+
+Macro context:
+{macro_context}
+
+--- COMPANY DATA ---
+
+Börsdata Fundamentals:
+{fundamentals}
+
+Web Research Brief:
+{compressed_research}
+
+--- END DATA ---
+
+Return ONLY valid JSON for {name}. No text before or after the JSON."""
+
+    raw = await _ollama_call(prompt, num_predict=2048, temperature=0.2)
+    if not raw:
+        return None
+
+    return _parse_stock_json(raw, name)
+
+
+def _parse_stock_json(raw: str, company_name: str) -> dict:
+    """Try to parse JSON from Ollama response, with fallback extraction."""
+    # Try direct parse
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        pass
+
+    # Try extracting JSON block from markdown/text wrapper
+    m = re.search(r'\{[\s\S]*\}', raw)
+    if m:
+        try:
+            return json.loads(m.group())
+        except json.JSONDecodeError:
+            pass
+
+    # Fallback: return raw text in a structured wrapper
+    logger.warning("Could not parse JSON for %s, returning raw", company_name)
+    return {
+        "company_name": company_name,
+        "raw_analysis": raw,
+        "parse_error": True,
+    }
+
+
+async def generate_stock_analyses(stock_ids: list[str]) -> dict:
+    """Generate structured stock analyses independently from macro.
+
+    Returns {stocks: [{structured JSON per stock}], error, model, date}.
+    """
+    cache_key = f"stocks_{'_'.join(sorted(stock_ids))}"
+    if cache_key in _cache:
+        return _cache[cache_key]
+
+    selected = _get_stock_fundamentals(stock_ids)
+    if not selected:
+        return {
+            "stocks": [],
+            "error": "No matching stocks found in Börsdata data.",
+            "model": settings.ollama_model,
+            "date": date.today().isoformat(),
+        }
+
+    # Web research (all companies)
+    company_names = [c.get("name", "") for c in selected if c.get("name")]
+    research_results: dict[str, dict] = {}
+    if company_names:
+        try:
+            logger.info("Running web research for %d stocks...", len(company_names))
+            results = await research_companies(company_names)
+            for r in results:
+                research_results[r["company"]] = r
+        except Exception as e:
+            logger.warning("Web research failed: %s", e)
+
+    # Build a short macro context (just key numbers, not full analysis)
+    macro_context = await _build_macro_context_brief()
+    principles = _load_investment_principles()
+
+    # Per-stock: compress → structured analysis
+    stock_results = []
+    for company in selected:
+        name = company.get("name", "")
+        research = research_results.get(name)
+
+        # Compress research
+        if research and research.get("lenses"):
+            logger.info("Compressing research for %s...", name)
+            compressed = await _compress_research(name, research["lenses"])
+            sources = research.get("sources", [])
+            if sources:
+                compressed += f"\n\nSources: {', '.join(sources[:8])}"
+        else:
+            compressed = "No web research data available for this company."
+
+        # Structured analysis
+        logger.info("Analyzing %s (structured)...", name)
+        result = await _analyze_stock_structured(company, compressed, macro_context, principles)
+
+        if result:
+            # Attach sources to result
+            if research and research.get("sources"):
+                result["sources"] = research["sources"][:8]
+            stock_results.append(result)
+
+    output = {
+        "stocks": stock_results,
+        "error": None,
+        "model": settings.ollama_model,
+        "date": date.today().isoformat(),
+    }
+    _cache[cache_key] = output
+    return output
+
+
+async def _build_macro_context_brief() -> str:
+    """Build a short macro context (key numbers only) for stock analysis prompts.
+
+    This is NOT the full macro analysis — just enough context so the stock
+    analyst knows the macro environment without drowning in data.
+    """
+    try:
+        regime = await get_regime()
+        cape = await get_cape()
+        fed = await get_fed_funds()
+        infl = await get_inflation()
+    except Exception:
+        return "Macro data unavailable."
+
+    cpi = infl.get("cpi", {})
+    return (
+        f"Market regime: {regime.get('regime', '?')} | "
+        f"VIX: {regime.get('vix')} | "
+        f"CAPE: {cape.get('ratio')}x (mean {cape.get('mean')}x) | "
+        f"Fed Funds: {fed.get('rate')}% ({fed.get('trend')}) | "
+        f"CPI YoY: {cpi.get('yoy_pct')}% | "
+        f"HY Spread: {regime.get('hy_spread')}%"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Combined endpoint (backward compatible)
+# ---------------------------------------------------------------------------
+
+async def generate_analysis(stock_ids: list[str] | None = None) -> dict:
+    """Combined macro + stock analysis (backward compat with /api/analysis)."""
+    cache_key = "analysis" if not stock_ids else f"analysis_{'_'.join(sorted(stock_ids))}"
+    if cache_key in _cache:
+        return _cache[cache_key]
+
+    # Always run macro
+    macro_result = await generate_macro_analysis()
+    macro_text = macro_result.get("analysis") or ""
+
+    if not macro_text:
+        return macro_result  # Pass through error
+
+    # If stocks selected, run stock analyses too
+    stock_results = []
+    if stock_ids:
+        stock_result = await generate_stock_analyses(stock_ids)
+        stock_results = stock_result.get("stocks", [])
+
+    # Combine: macro markdown + stock JSON summaries rendered as markdown
+    combined_parts = [macro_text]
+    if stock_results:
+        combined_parts.append("\n\n---\n\n# INDIVIDUAL STOCK ANALYSES\n")
+        for s in stock_results:
+            if s.get("parse_error"):
+                combined_parts.append(f"## {s.get('company_name', '?')}\n\n{s.get('raw_analysis', '')}")
+            else:
+                combined_parts.append(_stock_json_to_markdown(s))
+
+    result = {
+        "analysis": "\n\n".join(combined_parts),
+        "stocks": stock_results,
+        "error": None,
+        "model": settings.ollama_model,
+        "date": date.today().isoformat(),
+        "snapshot": macro_result.get("snapshot"),
+    }
+    _cache[cache_key] = result
+    return result
+
+
+def _stock_json_to_markdown(s: dict) -> str:
+    """Render a structured stock JSON as readable markdown."""
+    name = s.get("company_name", "?")
+    lines = [f"## {name}"]
+
+    verdict = s.get("verdict", "?")
+    conviction = s.get("conviction", "?")
+    lines.append(f"\n**Verdict: {verdict}** (Conviction: {conviction})")
+    if s.get("verdict_reasoning"):
+        lines.append(f"\n{s['verdict_reasoning']}")
+
+    field_labels = [
+        ("revenue_growth", "Revenue Growth"),
+        ("margin_trends", "Margin Trends"),
+        ("valuation_summary", "Valuation"),
+        ("competitive_moat", "Competitive Moat"),
+        ("management_tone", "Management Tone"),
+        ("insider_activity", "Insider Activity"),
+        ("analyst_consensus", "Analyst Consensus"),
+        ("bull_case", "Bull Case"),
+        ("bear_case", "Bear Case"),
+        ("alternative_data_insights", "Alternative Data"),
+        ("catalyst_timeline", "Upcoming Catalysts"),
+        ("cross_source_contradictions", "Signal Contradictions"),
+    ]
+
+    for key, label in field_labels:
+        val = s.get(key)
+        if val and val != "Data unavailable":
+            lines.append(f"\n### {label}\n{val}")
+
+    risks = s.get("key_risks", [])
+    if risks:
+        lines.append("\n### Key Risks")
+        for r in risks:
+            lines.append(f"- {r}")
+
+    sources = s.get("sources", [])
+    if sources:
+        lines.append(f"\n*Sources: {', '.join(sources)}*")
+
+    return "\n".join(lines)

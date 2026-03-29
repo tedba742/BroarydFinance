@@ -14,7 +14,11 @@ from services.sentiment_service import get_sentiment
 from services.credit_health_service import get_credit_health
 from services.inflation_service import get_inflation
 from services.labor_service import get_labor
-from services.ai_analysis_service import generate_analysis
+from services.ai_analysis_service import (
+    generate_analysis,
+    generate_macro_analysis,
+    generate_stock_analyses,
+)
 from services.web_research_service import research_company
 
 router = APIRouter()
@@ -95,6 +99,10 @@ class AnalysisRequest(BaseModel):
     stock_ids: list[str] = []
 
 
+class StockAnalysisRequest(BaseModel):
+    stock_ids: list[str]
+
+
 class ResearchRequest(BaseModel):
     company: str
 
@@ -104,6 +112,20 @@ async def research(body: ResearchRequest):
     return await research_company(body.company)
 
 
+# Split endpoints
+@router.post("/analysis/macro")
+async def analysis_macro():
+    """Macro-only analysis (no stocks)."""
+    return await generate_macro_analysis()
+
+
+@router.post("/analysis/stocks")
+async def analysis_stocks(body: StockAnalysisRequest):
+    """Stock-only structured analysis (independent from macro)."""
+    return await generate_stock_analyses(stock_ids=body.stock_ids)
+
+
+# Combined (backward compatible)
 @router.post("/analysis")
 async def analysis(body: AnalysisRequest = AnalysisRequest()):
     return await generate_analysis(stock_ids=body.stock_ids)

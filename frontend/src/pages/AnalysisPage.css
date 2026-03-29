@@ -1,3 +1,4 @@
+/* Stock selection tags */
 .analysis-stocks {
   display: flex;
   align-items: center;
@@ -65,11 +66,13 @@
   color: var(--text-secondary);
 }
 
+/* Controls */
 .analysis-controls {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 10px;
   margin-bottom: 20px;
+  flex-wrap: wrap;
 }
 
 .analysis-btn {
@@ -82,6 +85,14 @@
   border-radius: var(--radius);
   cursor: pointer;
   transition: opacity 0.15s;
+}
+
+.analysis-btn--stock {
+  background: #8b5cf6;
+}
+
+.analysis-btn--both {
+  background: #059669;
 }
 
 .analysis-btn:hover:not(:disabled) {
@@ -98,6 +109,7 @@
   color: var(--text-muted);
 }
 
+/* Loading */
 .analysis-loading {
   text-align: center;
   padding: 40px 0;
@@ -109,11 +121,22 @@
   margin-top: 12px;
 }
 
+/* Macro result */
 .analysis-result {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 24px 28px;
+  margin-bottom: 24px;
+}
+
+.analysis-result__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 16px 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
 }
 
 .analysis-content {
@@ -162,6 +185,7 @@
   margin-bottom: 4px;
 }
 
+/* Snapshot */
 .analysis-snapshot {
   margin-top: 20px;
 }
@@ -188,4 +212,251 @@
   overflow-x: auto;
   white-space: pre-wrap;
   margin-top: 8px;
+}
+
+/* ---------------------------------------------------- */
+/* Stock analysis cards                                  */
+/* ---------------------------------------------------- */
+
+.analysis-stock-results {
+  margin-top: 8px;
+}
+
+.analysis-stock-results > .analysis-result__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 16px 0;
+}
+
+.stock-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px 28px;
+  margin-bottom: 20px;
+}
+
+.stock-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.stock-card__header h3 {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.stock-card__verdict {
+  font-size: 14px;
+  font-weight: 700;
+  padding: 4px 14px;
+  border-radius: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.stock-card__verdict--buy {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.stock-card__verdict--hold {
+  background: rgba(245, 158, 11, 0.12);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.stock-card__verdict--avoid {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.stock-card__conviction {
+  font-weight: 500;
+  font-size: 12px;
+  text-transform: none;
+}
+
+.stock-card__reasoning {
+  font-size: 14px;
+  color: var(--text-secondary);
+  margin: 0 0 16px 0;
+  line-height: 1.6;
+  font-style: italic;
+}
+
+/* Field grid */
+.stock-card__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.stock-card__field {
+  padding: 12px 16px;
+  background: var(--bg-page, #f8f9fa);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+
+.stock-card__field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+}
+
+.stock-card__field-value {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+/* Bull / Bear cases */
+.stock-card__cases {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.stock-card__case {
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+
+.stock-card__case h4 {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 8px 0;
+}
+
+.stock-card__case p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.stock-card__case--bull {
+  background: rgba(16, 185, 129, 0.05);
+  border-color: rgba(16, 185, 129, 0.2);
+}
+
+.stock-card__case--bull h4 {
+  color: #059669;
+}
+
+.stock-card__case--bear {
+  background: rgba(239, 68, 68, 0.05);
+  border-color: rgba(239, 68, 68, 0.2);
+}
+
+.stock-card__case--bear h4 {
+  color: #dc2626;
+}
+
+/* Risks */
+.stock-card__risks {
+  margin-bottom: 16px;
+}
+
+.stock-card__risks h4 {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 8px 0;
+}
+
+.stock-card__risks ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.stock-card__risks li {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+  line-height: 1.5;
+}
+
+/* Contradictions */
+.stock-card__contradictions {
+  padding: 12px 16px;
+  background: rgba(245, 158, 11, 0.06);
+  border: 1px solid rgba(245, 158, 11, 0.2);
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+}
+
+.stock-card__contradictions h4 {
+  font-size: 12px;
+  font-weight: 700;
+  color: #d97706;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 6px 0;
+}
+
+.stock-card__contradictions p {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 0;
+  line-height: 1.6;
+}
+
+/* Sources */
+.stock-card__sources {
+  margin-top: 8px;
+}
+
+.stock-card__sources summary {
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.stock-card__sources summary:hover {
+  color: var(--accent-blue);
+}
+
+.stock-card__sources ul {
+  margin: 6px 0 0 0;
+  padding-left: 16px;
+}
+
+.stock-card__source-url {
+  font-size: 11px;
+  color: var(--text-muted);
+  word-break: break-all;
+  margin-bottom: 2px;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .stock-card__grid {
+    grid-template-columns: 1fr;
+  }
+  .stock-card__cases {
+    grid-template-columns: 1fr;
+  }
 }
