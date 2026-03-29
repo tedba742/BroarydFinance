@@ -247,6 +247,51 @@ export function useCreditHealth() {
   });
 }
 
+// Inflation & Real Yields
+export interface InflationEntry {
+  value: number | null;
+  yoy_pct?: number | null;
+  signal: string;
+  description: string;
+  history: { date: string; value: number }[];
+}
+
+export interface InflationData {
+  cpi: InflationEntry;
+  breakeven_5y: InflationEntry;
+  real_yield_10y: InflationEntry;
+}
+
+export function useInflation() {
+  return useQuery<InflationData>({
+    queryKey: ["inflation"],
+    queryFn: () => apiFetch<InflationData>("/api/inflation"),
+  });
+}
+
+// Labor Market
+export interface LaborEntry {
+  value: number | null;
+  change_1y?: number | null;
+  four_week_avg?: number | null;
+  yoy_pct?: number | null;
+  signal: string;
+  description: string;
+  history: { date: string; value: number }[];
+}
+
+export interface LaborData {
+  unemployment: LaborEntry;
+  jobless_claims: LaborEntry;
+}
+
+export function useLabor() {
+  return useQuery<LaborData>({
+    queryKey: ["labor"],
+    queryFn: () => apiFetch<LaborData>("/api/labor"),
+  });
+}
+
 // AI Analysis
 export interface AnalysisData {
   analysis: string | null;

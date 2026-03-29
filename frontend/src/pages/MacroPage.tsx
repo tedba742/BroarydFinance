@@ -1,7 +1,7 @@
 import {
   useBuffett, useCurrencies, useRegime,
   useCape, useMarginDebt, useFedFunds, useCentralBanks, useCommodities,
-  useM2, useDXY, useSentiment, useCreditHealth,
+  useM2, useDXY, useSentiment, useCreditHealth, useInflation, useLabor,
 } from "../api/macro";
 import BuffettCard from "../components/macro/BuffettCard";
 import CurrencyGrid from "../components/macro/CurrencyGrid";
@@ -15,6 +15,8 @@ import M2Card from "../components/macro/M2Card";
 import DXYCard from "../components/macro/DXYCard";
 import SentimentCard from "../components/macro/SentimentCard";
 import CreditHealthCard from "../components/macro/CreditHealthCard";
+import InflationCard from "../components/macro/InflationCard";
+import LaborCard from "../components/macro/LaborCard";
 import SectionHeader from "../components/shared/SectionHeader";
 import LoadingSpinner from "../components/shared/LoadingSpinner";
 import ErrorBanner from "../components/shared/ErrorBanner";
@@ -31,6 +33,8 @@ export default function MacroPage() {
   const marginDebt = useMarginDebt();
   const sentiment = useSentiment();
   const creditHealth = useCreditHealth();
+  const inflation = useInflation();
+  const labor = useLabor();
   const commodities = useCommodities();
   const currencies = useCurrencies();
 
@@ -49,6 +53,16 @@ export default function MacroPage() {
         {regime.isLoading && <LoadingSpinner />}
         {regime.error && <ErrorBanner message="Failed to load regime data." />}
         {regime.data && <RegimePanel data={regime.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Inflation & Real Yields</h3>
+        <p className="page__section-subtitle">
+          CPI trend, market inflation expectations (breakevens), and real cost of capital (TIPS yield).
+        </p>
+        {inflation.isLoading && <LoadingSpinner />}
+        {inflation.error && <ErrorBanner message="Failed to load inflation data." />}
+        {inflation.data && <InflationCard data={inflation.data} />}
       </section>
 
       <section className="page__section">
@@ -119,6 +133,16 @@ export default function MacroPage() {
         {marginDebt.isLoading && <LoadingSpinner />}
         {marginDebt.error && <ErrorBanner message="Failed to load margin debt data." />}
         {marginDebt.data && <MarginDebtCard data={marginDebt.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Labor Market</h3>
+        <p className="page__section-subtitle">
+          Unemployment rate and weekly jobless claims. Rising claims are the earliest recession warning.
+        </p>
+        {labor.isLoading && <LoadingSpinner />}
+        {labor.error && <ErrorBanner message="Failed to load labor data." />}
+        {labor.data && <LaborCard data={labor.data} />}
       </section>
 
       <section className="page__section">

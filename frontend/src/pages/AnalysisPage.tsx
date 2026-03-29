@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import type { AnalysisData } from "../api/macro";
 import { BASE } from "../api/queryClient";
 import SectionHeader from "../components/shared/SectionHeader";
@@ -8,6 +9,10 @@ import "./Page.css";
 import "./AnalysisPage.css";
 
 export default function AnalysisPage() {
+  const location = useLocation();
+  const passedStockIds: string[] = (location.state as { stockIds?: string[] })?.stockIds ?? [];
+
+  const [stockIds, setStockIds] = useState<string[]>(passedStockIds);
   const [data, setData] = useState<AnalysisData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +21,11 @@ export default function AnalysisPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${BASE}/api/analysis`, { method: "POST" });
+      const res = await fetch(`${BASE}/api/analysis`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stock_ids: stockIds }),
+      });
       if (!res.ok) throw new Error(`API error ${res.status}`);
       const result: AnalysisData = await res.json();
       if (result.error) {
@@ -30,21 +39,54 @@ export default function AnalysisPage() {
     }
   };
 
+  const removeStock = (id: string) => {
+    setStockIds((prev) => prev.filter((s) => s !== id));
+  };
+
   return (
     <div className="page">
       <SectionHeader
         title="AI Macro Analysis"
-        subtitle="Local AI analysis powered by Ollama (gemma2:9b). Gathers all macro data and generates an investment outlook."
+        subtitle="Local AI analysis powered by Ollama. Gathers all macro data and generates an investment outlook grounded in Graham, Klarman, Fisher, Malkiel, and Graham & Dodd."
       />
 
       <section className="page__section">
+        {stockIds.length > 0 && (
+          <div className="analysis-stocks">
+            <span className="analysis-stocks__label">Selected stocks:</span>
+            <div className="analysis-stocks__tags">
+              {stockIds.map((id) => (
+                <span key={id} className="analysis-stocks__tag">
+                  {id}
+                  <button
+                    className="analysis-stocks__tag-remove"
+                    onClick={() => removeStock(id)}
+                  >
+                    x
+                  </button>
+                </span>
+              ))}
+            </div>
+            <button
+              className="analysis-stocks__clear"
+              onClick={() => setStockIds([])}
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+
         <div className="analysis-controls">
           <button
             className="analysis-btn"
             onClick={runAnalysis}
             disabled={loading}
           >
-            {loading ? "Analyzing..." : "Generate Analysis"}
+            {loading
+              ? "Analyzing..."
+              : stockIds.length > 0
+                ? `Analyze Macro + ${stockIds.length} Stock${stockIds.length > 1 ? "s" : ""}`
+                : "Generate Macro Analysis"}
           </button>
           {data?.model && (
             <span className="analysis-meta">
@@ -57,7 +99,9 @@ export default function AnalysisPage() {
           <div className="analysis-loading">
             <LoadingSpinner />
             <p className="analysis-loading__text">
-              Gathering macro data and running AI analysis... This may take 30-60 seconds.
+              {stockIds.length > 0
+                ? `Researching ${stockIds.length} stock${stockIds.length > 1 ? "s" : ""} (web search + AI extraction), gathering macro data, and generating analysis... This may take 1-3 minutes.`
+                : "Gathering macro data and running AI analysis... This may take 30-60 seconds."}
             </p>
           </div>
         )}
@@ -75,7 +119,7 @@ export default function AnalysisPage() {
 
         {data?.snapshot && (
           <details className="analysis-snapshot">
-            <summary>View raw macro data sent to AI</summary>
+            <summary>View raw data sent to AI</summary>
             <pre className="analysis-snapshot__pre">{data.snapshot}</pre>
           </details>
         )}

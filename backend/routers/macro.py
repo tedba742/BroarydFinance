@@ -1,4 +1,5 @@
 from fastapi import APIRouter
+from pydantic import BaseModel
 from services.buffett_service import get_buffett_indicator
 from services.currency_service import get_all_currencies
 from services.regime_service import get_regime
@@ -11,7 +12,10 @@ from services.m2_service import get_m2
 from services.dxy_service import get_dxy
 from services.sentiment_service import get_sentiment
 from services.credit_health_service import get_credit_health
+from services.inflation_service import get_inflation
+from services.labor_service import get_labor
 from services.ai_analysis_service import generate_analysis
+from services.web_research_service import research_company
 
 router = APIRouter()
 
@@ -77,6 +81,29 @@ async def credit_health():
     return await get_credit_health()
 
 
+@router.get("/inflation")
+async def inflation():
+    return await get_inflation()
+
+
+@router.get("/labor")
+async def labor():
+    return await get_labor()
+
+
+class AnalysisRequest(BaseModel):
+    stock_ids: list[str] = []
+
+
+class ResearchRequest(BaseModel):
+    company: str
+
+
+@router.post("/research")
+async def research(body: ResearchRequest):
+    return await research_company(body.company)
+
+
 @router.post("/analysis")
-async def analysis():
-    return await generate_analysis()
+async def analysis(body: AnalysisRequest = AnalysisRequest()):
+    return await generate_analysis(stock_ids=body.stock_ids)

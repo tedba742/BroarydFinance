@@ -6,6 +6,8 @@ interface Props {
   sortBy: string;
   sortDir: string;
   onSort: (field: string) => void;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
 }
 
 function fmt(v: number | null, dec = 1, suffix = ""): string {
@@ -41,12 +43,15 @@ const COLUMNS: { label: string; field: string; render: (s: StockSummary) => JSX.
   { label: "Shares 3Y", field: "share_change_3y", render: (s) => fmtChange(s.share_change_3y) },
 ];
 
-export default function StockTable({ stocks, sortBy, sortDir, onSort }: Props) {
+export default function StockTable({ stocks, sortBy, sortDir, onSort, selectedIds, onToggleSelect }: Props) {
+  const selectable = selectedIds !== undefined && onToggleSelect !== undefined;
+
   return (
     <div className="stock-table-wrap">
       <table className="stock-table">
         <thead>
           <tr>
+            {selectable && <th className="stock-table__check-col" />}
             {COLUMNS.map((col) => (
               <th
                 key={col.field}
@@ -65,7 +70,16 @@ export default function StockTable({ stocks, sortBy, sortDir, onSort }: Props) {
         </thead>
         <tbody>
           {stocks.map((s) => (
-            <tr key={s.id}>
+            <tr key={s.id} className={selectable && selectedIds.has(s.id) ? "stock-table__row--selected" : ""}>
+              {selectable && (
+                <td className="stock-table__check-col">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(s.id)}
+                    onChange={() => onToggleSelect(s.id)}
+                  />
+                </td>
+              )}
               {COLUMNS.map((col) => (
                 <td key={col.field}>{col.render(s)}</td>
               ))}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useStocks, type StockFilters as Filters } from "../api/stocks";
 import StockTable from "../components/stocks/StockTable";
 import StockFilters from "../components/stocks/StockFilters";
@@ -8,12 +9,14 @@ import ErrorBanner from "../components/shared/ErrorBanner";
 import "./Page.css";
 
 export default function StockPage() {
+  const navigate = useNavigate();
   const [filters, setFilters] = useState<Filters>({
     sort_by: "market_cap_bn",
     sort_dir: "desc",
     page: 1,
     per_page: 50,
   });
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const stocks = useStocks(filters);
   const data = stocks.data;
@@ -28,11 +31,24 @@ export default function StockPage() {
     }));
   };
 
+  const handleToggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleAnalyze = () => {
+    navigate("/analysis", { state: { stockIds: Array.from(selectedIds) } });
+  };
+
   return (
     <div className="page">
       <SectionHeader
         title="Stock Screener"
-        subtitle="All companies from Börsdata. Filter by fundamentals, sort by any column."
+        subtitle="All companies from Börsdata. Filter by fundamentals, sort by any column. Select stocks for AI analysis."
       />
 
       <section className="page__section">
@@ -41,6 +57,21 @@ export default function StockPage() {
           onChange={setFilters}
           total={data?.total ?? 0}
         />
+
+        {selectedIds.size > 0 && (
+          <div className="stock-selection-bar">
+            <span>{selectedIds.size} stock{selectedIds.size > 1 ? "s" : ""} selected</span>
+            <button className="stock-selection-bar__btn" onClick={handleAnalyze}>
+              Analyze Selected
+            </button>
+            <button
+              className="stock-selection-bar__clear"
+              onClick={() => setSelectedIds(new Set())}
+            >
+              Clear
+            </button>
+          </div>
+        )}
 
         {stocks.isLoading && !data && <LoadingSpinner />}
         {stocks.error && <ErrorBanner message="Failed to load stock data." />}
@@ -52,6 +83,8 @@ export default function StockPage() {
               sortBy={filters.sort_by ?? "market_cap_bn"}
               sortDir={filters.sort_dir ?? "desc"}
               onSort={handleSort}
+              selectedIds={selectedIds}
+              onToggleSelect={handleToggleSelect}
             />
             {totalPages > 1 && (
               <div className="stock-pagination">

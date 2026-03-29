@@ -28,6 +28,9 @@ from services.sentiment_service import get_sentiment
 from services.credit_health_service import get_credit_health
 from services.commodity_service import get_commodities
 from services.currency_service import get_all_currencies
+from services.inflation_service import get_inflation
+from services.labor_service import get_labor
+from services.web_research_service import research_companies
 from services.borsdata_service import get_all_companies
 
 logger = logging.getLogger(__name__)
@@ -64,6 +67,8 @@ async def _gather_macro_snapshot() -> str:
         credit = await get_credit_health()
         comm = await get_commodities()
         fx = await get_all_currencies()
+        infl = await get_inflation()
+        labor = await get_labor()
     except Exception as e:
         logger.error("Failed to gather macro data: %s", e)
         return "Error gathering macro data."
@@ -111,6 +116,26 @@ async def _gather_macro_snapshot() -> str:
     ]
     for pair in fx:
         lines.append(f"{pair.get('flag', '')} {pair.get('pair')}: {pair.get('rate')} (1D: {pair.get('change_1d')}%, 1W: {pair.get('change_1w')}%, 1M: {pair.get('change_1m')}%)")
+
+    cpi = infl.get("cpi", {})
+    be = infl.get("breakeven_5y", {})
+    ry = infl.get("real_yield_10y", {})
+    lines.extend([
+        "",
+        "## Inflation & Real Yields",
+        f"CPI Inflation YoY: {cpi.get('yoy_pct')}% ({cpi.get('signal')})",
+        f"5Y Breakeven Inflation: {be.get('value')}% ({be.get('signal')})",
+        f"Real 10Y Yield (TIPS): {ry.get('value')}% ({ry.get('signal')})",
+    ])
+
+    ur = labor.get("unemployment", {})
+    cl = labor.get("jobless_claims", {})
+    lines.extend([
+        "",
+        "## Labor Market",
+        f"Unemployment Rate: {ur.get('value')}% ({ur.get('signal')}, 1Y change: {ur.get('change_1y')}pp)",
+        f"Initial Jobless Claims (4W avg): {cl.get('four_week_avg')}K ({cl.get('signal')}, YoY: {cl.get('yoy_pct')}%)",
+    ])
 
     # Stock market data from Börsdata
     companies = get_all_companies()
@@ -226,15 +251,105 @@ Be direct. No hedging with "it depends" — take a view. Use plain language.
 Format your response with clear markdown headers."""
 
 
-async def generate_analysis() -> dict:
-    """Generate AI macro analysis using Ollama."""
-    if "analysis" in _cache:
-        return _cache["analysis"]
+async def _build_stock_section(stock_ids: list[str]) -> str:
+    """Build a detailed section for specifically selected stocks, including web research."""
+    if not stock_ids:
+        return ""
+
+    companies = get_all_companies()
+    if not companies:
+        return ""
+
+    # Match by ID (company name used as ID in Börsdata)
+    id_set = set(stock_ids)
+    selected = [c for c in companies if c.get("id", "") in id_set]
+
+    if not selected:
+        return ""
+
+    # Research companies via web search + Ollama extraction
+    company_names = [c.get("name", "") for c in selected if c.get("name")]
+    research_results = {}
+    if company_names:
+        try:
+            results = await research_companies(company_names)
+            for r in results:
+                research_results[r["company"]] = r
+        except Exception as e:
+            logger.warning("Web research failed: %s", e)
+
+    lines = [
+        "",
+        "## SELECTED STOCKS FOR DETAILED ANALYSIS",
+        f"The user has specifically selected {len(selected)} stocks for your analysis.",
+        "Evaluate each one individually through the investment frameworks above.",
+        "",
+    ]
+    for c in selected:
+        name = c.get("name", "?")
+        cap = c.get("market_cap_bn")
+        cap_str = f"${cap:.1f}B" if cap and cap < 1000 else f"${cap / 1000:.1f}T" if cap else "?"
+        lines.append(f"### {name}")
+        lines.append(f"  Market Cap: {cap_str}")
+        pe = c.get("pe_ratio")
+        pe3y = c.get("pe_3y_avg")
+        lines.append(f"  P/E: {pe:.1f}x" if pe else "  P/E: —")
+        lines.append(f"  P/E 3Y Avg: {pe3y:.1f}x" if pe3y else "  P/E 3Y Avg: —")
+        if pe and pe3y:
+            discount = round((1 - pe / pe3y) * 100, 1)
+            lines.append(f"  P/E vs 3Y Avg: {discount:+.1f}% ({'cheaper' if discount > 0 else 'more expensive'})")
+        peg = c.get("peg_ratio")
+        lines.append(f"  PEG: {peg:.2f}" if peg else "  PEG: —")
+        div = c.get("dividend_yield")
+        lines.append(f"  Dividend Yield: {div:.1f}%" if div else "  Dividend Yield: —")
+        margin = c.get("profit_margin")
+        lines.append(f"  Profit Margin: {margin:.1f}%" if margin else "  Profit Margin: —")
+        eg = c.get("earnings_growth_1y")
+        lines.append(f"  Earnings Growth 1Y: {eg:+.1f}%" if eg is not None else "  Earnings Growth 1Y: —")
+        p3m = c.get("price_change_3m")
+        p1y = c.get("price_change_1y")
+        lines.append(f"  Price Change 3M: {p3m:+.1f}%" if p3m is not None else "  Price Change 3M: —")
+        lines.append(f"  Price Change 1Y: {p1y:+.1f}%" if p1y is not None else "  Price Change 1Y: —")
+        sc = c.get("share_change_3y")
+        lines.append(f"  Share Count Change 3Y: {sc:+.1f}%" if sc is not None else "  Share Count Change 3Y: —")
+
+        # Append web research if available
+        research = research_results.get(name)
+        if research and research.get("summary"):
+            lines.append("")
+            lines.append(f"  #### Web Research (auto-gathered from recent articles)")
+            lines.append(f"  {research['summary']}")
+            if research.get("sources"):
+                lines.append(f"  Sources: {', '.join(research['sources'][:3])}")
+
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+STOCK_ANALYSIS_ADDENDUM = """
+For each selected stock, provide:
+1. **Graham Assessment**: Is the P/E reasonable? How does it compare to the 3Y average? Is there a margin of safety?
+2. **Fisher Assessment**: Does the earnings growth, profit margin, and PEG suggest durable growth quality?
+3. **Klarman Assessment**: What is the downside risk? Is the current valuation cheap in absolute terms or only relative?
+4. **Overall Verdict**: Buy / Hold / Avoid — with conviction level and the key factor driving your view.
+"""
+
+
+async def generate_analysis(stock_ids: list[str] | None = None) -> dict:
+    """Generate AI macro analysis using Ollama, optionally with selected stocks."""
+    cache_key = "analysis" if not stock_ids else f"analysis_{'_'.join(sorted(stock_ids))}"
+    if cache_key in _cache:
+        return _cache[cache_key]
 
     snapshot = await _gather_macro_snapshot()
     principles = _load_investment_principles()
+    stock_section = await _build_stock_section(stock_ids or [])
+
+    stock_instruction = STOCK_ANALYSIS_ADDENDUM if stock_ids else ""
 
     prompt = f"""{SYSTEM_PROMPT}
+{stock_instruction}
 
 Here are the investment principles you must apply (extracted from Graham, Klarman, Malkiel, Fisher, and Graham & Dodd):
 
@@ -243,11 +358,12 @@ Here are the investment principles you must apply (extracted from Graham, Klarma
 Here is today's macro data:
 
 {snapshot}
+{stock_section}
 
 Provide your macro analysis and investment outlook, grounding your reasoning in the principles above."""
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as c:
+        async with httpx.AsyncClient(timeout=180.0) as c:
             r = await c.post(OLLAMA_URL, json={
                 "model": MODEL,
                 "prompt": prompt,
@@ -286,5 +402,5 @@ Provide your macro analysis and investment outlook, grounding your reasoning in 
         "date": date.today().isoformat(),
         "snapshot": snapshot,
     }
-    _cache["analysis"] = result
+    _cache[cache_key] = result
     return result
