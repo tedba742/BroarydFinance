@@ -30,6 +30,7 @@ _COL_MAP = {
     "Vinsttillväxt - År. tillv. 1år": "earnings_growth_1y",
     "PEG - Senaste": "peg_ratio",
     "Vinstmarg - Senaste": "profit_margin",
+    "Antal Aktier - År. tillv. 3år": "share_change_3y",
 }
 
 

@@ -36,6 +36,10 @@ export default function StockFilters({ filters, onChange, total }: Props) {
           <input type="number" step="1" value={filters.pe_max ?? ""} onChange={(e) => set("pe_max", e.target.value)} />
         </label>
         <label>
+          <span>PEG min</span>
+          <input type="number" step="0.1" value={filters.peg_min ?? ""} onChange={(e) => set("peg_min", e.target.value)} />
+        </label>
+        <label>
           <span>PEG max</span>
           <input type="number" step="0.1" value={filters.peg_max ?? ""} onChange={(e) => set("peg_max", e.target.value)} />
         </label>
@@ -50,6 +54,20 @@ export default function StockFilters({ filters, onChange, total }: Props) {
         <label>
           <span>Mkt Cap min (B)</span>
           <input type="number" step="1" value={filters.market_cap_min ?? ""} onChange={(e) => set("market_cap_min", e.target.value)} />
+        </label>
+        <label>
+          <span>Shares 3Y max %</span>
+          <input type="number" step="1" value={filters.share_change_max ?? ""} onChange={(e) => set("share_change_max", e.target.value)} />
+        </label>
+      </div>
+      <div className="stock-filters__toggles">
+        <label className="stock-filters__checkbox">
+          <input
+            type="checkbox"
+            checked={filters.pe_below_3y_avg ?? false}
+            onChange={(e) => onChange({ ...filters, pe_below_3y_avg: e.target.checked || undefined, page: 1 })}
+          />
+          <span>P/E below 3Y avg</span>
         </label>
       </div>
       <div className="stock-filters__info">

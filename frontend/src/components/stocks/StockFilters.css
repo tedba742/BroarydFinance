@@ -55,6 +55,26 @@
   border-color: var(--accent-blue);
 }
 
+.stock-filters__toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.stock-filters__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.stock-filters__checkbox input[type="checkbox"] {
+  accent-color: var(--accent-blue);
+  cursor: pointer;
+}
+
 .stock-filters__info {
   font-size: 12px;
   color: var(--text-muted);

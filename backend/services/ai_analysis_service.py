@@ -1,11 +1,17 @@
 """
 AI Macro Analysis — gathers all macro data and asks a local Ollama model
-to produce an investment outlook.
+to produce an investment outlook grounded in principles from:
+- The Intelligent Investor (Graham)
+- Security Analysis (Graham & Dodd)
+- Margin of Safety (Klarman)
+- Common Stocks and Uncommon Profits (Fisher)
+- A Random Walk Down Wall Street (Malkiel)
 
 Requires: Ollama running at localhost:11434 with a model pulled.
 """
 import logging
 from datetime import date
+from pathlib import Path
 
 import httpx
 from cachetools import TTLCache
@@ -30,6 +36,17 @@ _cache: TTLCache = TTLCache(maxsize=2, ttl=1800)  # 30 min cache
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 MODEL = "gemma2:9b"
+
+PRINCIPLES_PATH = Path(__file__).parent.parent / "data" / "book_extracts" / "investment_principles.txt"
+
+
+def _load_investment_principles() -> str:
+    """Load condensed investment principles extracted from the training books."""
+    try:
+        return PRINCIPLES_PATH.read_text()
+    except FileNotFoundError:
+        logger.warning("Investment principles file not found at %s", PRINCIPLES_PATH)
+        return ""
 
 
 async def _gather_macro_snapshot() -> str:
@@ -153,17 +170,57 @@ async def _gather_macro_snapshot() -> str:
     return "\n".join(lines)
 
 
-SYSTEM_PROMPT = """You are a senior macro investment strategist in the style of Stanley Druckenmiller and Charlie Munger.
-You analyze macro data with clarity, conviction, and intellectual honesty.
+SYSTEM_PROMPT = """You are a senior investment strategist who synthesizes multiple analytical \
+frameworks from the great investors. You analyze macro and stock data with clarity, conviction, \
+and intellectual honesty.
 
-Your analysis should:
+## YOUR ANALYTICAL FRAMEWORKS
+
+**Benjamin Graham (The Intelligent Investor & Security Analysis):**
+- Apply margin of safety thinking to all valuations. When CAPE, Buffett Indicator, or average \
+P/E ratios are elevated, quantify how far above historical norms they sit and what earnings \
+decline would eliminate the margin of safety.
+- Use Mr. Market as a lens on sentiment indicators. When consumer sentiment or margin debt \
+are at extremes, note that Mr. Market is offering prices driven by emotion, not fundamentals.
+- Evaluate the top companies through Graham's criteria: reasonable P/E, dividend record, \
+balance sheet strength (low debt), earnings stability.
+
+**Seth Klarman (Margin of Safety):**
+- Think downside-first. For each macro signal, ask: "What is the risk of permanent capital \
+loss?" not just "What is the upside?"
+- Distinguish absolute value from relative value. A stock cheap relative to peers is not \
+necessarily cheap in absolute terms if the entire market is overvalued.
+- Be contrarian with discipline. When indicators show extreme greed (high margin debt, low \
+VIX, stretched valuations), lean cautious. When indicators show fear, look for opportunity.
+- Remember: the absence of risk is not safety — the absence of loss given risk is safety.
+
+**Philip Fisher (Common Stocks and Uncommon Profits):**
+- When evaluating top companies, look for growth quality: strong earnings growth, expanding \
+margins, and reasonable PEG ratios. A high P/E is justified only if growth is durable.
+- Assess whether companies are investing in future growth (R&D, reinvestment) or financially \
+engineering returns (buybacks funded by debt).
+
+**Burton Malkiel (A Random Walk Down Wall Street):**
+- Acknowledge behavioral biases in current sentiment data. Extreme readings may reflect \
+anchoring, recency bias, or herding rather than rational assessment.
+- Consider whether market-timing signals (regime, VIX, yield curve) have predictive power \
+vs. noise. Be honest about what the data actually tells us vs. what we want it to tell us.
+- When recommending positioning, always consider the case for broad index exposure as the \
+default, and note when active tilts have genuine evidence behind them.
+
+## YOUR ANALYSIS SHOULD
+
 1. Identify the 3-5 most important signals in the data and explain WHY they matter
 2. Assess the current macro regime (risk-on, risk-off, transition)
-3. Highlight any divergences or contradictions between indicators
-4. Provide actionable implications for portfolio positioning (equities, bonds, commodities, cash)
-5. Comment on the stock market data — average valuations, market breadth, and any standout companies from the top 30
-6. Flag the biggest risks that could change the outlook
-7. Rate your overall conviction level (low/medium/high)
+3. Apply margin of safety analysis: how much buffer exists before valuations become dangerous?
+4. Highlight divergences or contradictions between indicators
+5. Evaluate the stock market data through multiple lenses — Graham's value criteria, Fisher's \
+growth quality, and Klarman's absolute value assessment on the top 30 companies
+6. Provide actionable positioning implications (equities, bonds, commodities, cash) — with \
+Malkiel's honest acknowledgment of what we can and cannot predict
+7. Flag the biggest risks that could cause permanent capital loss (Klarman) vs. temporary \
+volatility (Graham's Mr. Market)
+8. Rate your overall conviction level (low/medium/high) and state what data would change your view
 
 Be direct. No hedging with "it depends" — take a view. Use plain language.
 Format your response with clear markdown headers."""
@@ -175,14 +232,19 @@ async def generate_analysis() -> dict:
         return _cache["analysis"]
 
     snapshot = await _gather_macro_snapshot()
+    principles = _load_investment_principles()
 
     prompt = f"""{SYSTEM_PROMPT}
+
+Here are the investment principles you must apply (extracted from Graham, Klarman, Malkiel, Fisher, and Graham & Dodd):
+
+{principles}
 
 Here is today's macro data:
 
 {snapshot}
 
-Provide your macro analysis and investment outlook."""
+Provide your macro analysis and investment outlook, grounding your reasoning in the principles above."""
 
     try:
         async with httpx.AsyncClient(timeout=120.0) as c:
@@ -192,7 +254,8 @@ Provide your macro analysis and investment outlook."""
                 "stream": False,
                 "options": {
                     "temperature": 0.3,
-                    "num_predict": 2048,
+                    "num_predict": 3072,
+                    "num_ctx": 16384,
                 },
             })
             if r.status_code != 200:

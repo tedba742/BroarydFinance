@@ -38,6 +38,7 @@ const COLUMNS: { label: string; field: string; render: (s: StockSummary) => JSX.
   { label: "EPS Gr.", field: "earnings_growth_1y", render: (s) => fmtChange(s.earnings_growth_1y) },
   { label: "3M", field: "price_change_3m", render: (s) => fmtChange(s.price_change_3m) },
   { label: "1Y", field: "price_change_1y", render: (s) => fmtChange(s.price_change_1y) },
+  { label: "Shares 3Y", field: "share_change_3y", render: (s) => fmtChange(s.share_change_3y) },
 ];
 
 export default function StockTable({ stocks, sortBy, sortDir, onSort }: Props) {

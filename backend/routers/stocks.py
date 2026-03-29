@@ -18,6 +18,7 @@ class StockSummary(BaseModel):
     earnings_growth_1y: float | None = None
     price_change_3m: float | None = None
     price_change_1y: float | None = None
+    share_change_3y: float | None = None
 
 
 class StocksResponse(BaseModel):
@@ -41,6 +42,9 @@ async def list_stocks(
     div_min: float | None = Query(None),
     margin_min: float | None = Query(None),
     market_cap_min: float | None = Query(None, description="Min market cap in billions"),
+    peg_min: float | None = Query(None),
+    share_change_max: float | None = Query(None, description="Max share count change 3Y %"),
+    pe_below_3y_avg: bool = Query(False, description="Only companies with P/E below 3Y avg P/E"),
     sort_by: str = Query("market_cap_bn", description="Sort field"),
     sort_dir: str = Query("desc", description="asc or desc"),
     page: int = Query(1, ge=1),
@@ -66,6 +70,12 @@ async def list_stocks(
             continue
         if market_cap_min is not None and (c.get("market_cap_bn") is None or c["market_cap_bn"] < market_cap_min):
             continue
+        if peg_min is not None and (c.get("peg_ratio") is None or c["peg_ratio"] < peg_min):
+            continue
+        if share_change_max is not None and (c.get("share_change_3y") is None or c["share_change_3y"] > share_change_max):
+            continue
+        if pe_below_3y_avg and (c.get("pe_ratio") is None or c.get("pe_3y_avg") is None or c["pe_ratio"] >= c["pe_3y_avg"]):
+            continue
         filtered.append(c)
 
     # Sort
@@ -73,6 +83,7 @@ async def list_stocks(
         "name", "price", "market_cap_bn", "pe_ratio", "pe_3y_avg",
         "peg_ratio", "dividend_yield", "profit_margin",
         "earnings_growth_1y", "price_change_3m", "price_change_1y",
+        "share_change_3y",
     }
     if sort_by not in valid_sort_fields:
         sort_by = "market_cap_bn"
@@ -98,6 +109,7 @@ async def list_stocks(
             earnings_growth_1y=c.get("earnings_growth_1y"),
             price_change_3m=c.get("price_change_3m"),
             price_change_1y=c.get("price_change_1y"),
+            share_change_3y=c.get("share_change_3y"),
         )
         for c in page_items
     ]

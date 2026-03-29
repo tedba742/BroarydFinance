@@ -14,6 +14,7 @@ export interface StockSummary {
   earnings_growth_1y: number | null;
   price_change_3m: number | null;
   price_change_1y: number | null;
+  share_change_3y: number | null;
 }
 
 export interface StocksResponse {
@@ -31,6 +32,9 @@ export interface StockFilters {
   div_min?: number;
   margin_min?: number;
   market_cap_min?: number;
+  peg_min?: number;
+  share_change_max?: number;
+  pe_below_3y_avg?: boolean;
   sort_by?: string;
   sort_dir?: string;
   page?: number;
@@ -40,7 +44,7 @@ export interface StockFilters {
 export function useStocks(filters: StockFilters = {}) {
   const params = new URLSearchParams();
   for (const [key, val] of Object.entries(filters)) {
-    if (val !== undefined && val !== "" && val !== null) {
+    if (val !== undefined && val !== "" && val !== null && val !== false) {
       params.set(key, String(val));
     }
   }

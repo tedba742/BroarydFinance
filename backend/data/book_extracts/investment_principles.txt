@@ -1,0 +1,97 @@
+# INVESTMENT PRINCIPLES — Extracted from Source Texts
+
+## BENJAMIN GRAHAM — The Intelligent Investor
+
+### Margin of Safety as the Central Concept of Investment (Ch. 20)
+
+"Confronted with a like challenge to distill the secret of sound investment into three words, we venture the motto, MARGIN OF SAFETY."
+
+The margin-of-safety concept: for bonds, a railroad should have earned its total fixed charges better than five times over a period of years. For stocks, the margin of safety lies in an expected earning power considerably above the going rate for bonds. At 12x recent earnings (8.33% earnings yield), if bonds yield 4%, the excess is only 4.33% — too small to constitute adequate margin of safety.
+
+"The chief losses to investors come from the purchase of low-quality securities at times of favorable business conditions. The purchasers view the current good earnings as equivalent to 'earning power' and assume that prosperity is synonymous with safety."
+
+"There is no such thing as a good or bad stock; there are only cheap stocks and expensive stocks. Even the best company becomes a 'sell' when its stock price goes too high, while the worst company is worth buying if its stock goes low enough."
+
+"A sufficiently low price can turn a security of mediocre quality into a sound investment opportunity — provided that the buyer is informed and experienced and that he practices adequate diversification."
+
+### The Mr. Market Parable (Ch. 8)
+
+Imagine having a business partner named Mr. Market who every day offers to buy your share or sell you his at a stated price. Sometimes his idea of value is plausible, but often Mr. Market lets his enthusiasm or fear run away with him. You may be happy to sell out to him when he quotes you a ridiculously high price, and equally happy to buy from him when his price is low. But the rest of the time you will be wiser to form your own ideas of the value of your holdings. The investor who permits himself to be stampeded by Mr. Market's daily communication is converting his basic advantage into a disadvantage.
+
+---
+
+## SETH KLARMAN — Margin of Safety
+
+### Value Investing: The Importance of a Margin of Safety (Ch. 6)
+
+"Value investing is the discipline of buying securities at a significant discount from their current underlying values and holding them until more of their value is realized. The element of a bargain is the key to the process. In the language of value investors, this is referred to as buying a dollar for fifty cents."
+
+"Being a value investor usually means standing apart from the crowd, challenging conventional wisdom, and opposing the prevailing investment winds. It can be a very lonely undertaking."
+
+Buffett's baseball analogy: A long-term-oriented value investor is a batter in a game where no balls or strikes are called, allowing dozens, even hundreds, of pitches to go by. Value investors have infinite patience and are willing to wait until they are thrown a pitch they can handle — an undervalued investment opportunity.
+
+"Most institutional investors feel compelled to be fully invested at all times. They act as if an umpire were calling balls and strikes — mostly strikes — thereby forcing them to swing at almost every pitch and forego batting selectivity for frequency."
+
+The engineering tolerances principle: "When you build a bridge, you insist it can carry 30,000 pounds, but you only drive 10,000-pound trucks across it. And that same principle works in investing."
+
+On inflation and deflation: In inflationary environments, investors become careless — buying $1 of assets for 70 or 80 cents instead of 50 cents. In deflationary environments, hidden assets may become hidden liabilities. "Valuation should always be performed conservatively, giving considerable weight to worst-case liquidation value."
+
+---
+
+## BURTON MALKIEL — A Random Walk Down Wall Street
+
+### Behavioral Finance Lessons
+
+"One of the most important lessons of behavioral finance is that individual investors must avoid being carried away by herd behavior."
+
+Loss aversion (Kahneman & Tversky): Losses are 2.5x as undesirable as equivalent gains are desirable. A dollar loss is 2.5x as painful as a dollar gain is pleasurable. This extreme loss aversion drives irrational selling during market declines and irrational holding during market rises.
+
+### On Market Timing
+
+"The sad fact is that [market timing] can't be done. Sure, there are portfolio strategies that in hindsight produced above-average returns, but they all self-destruct over time."
+
+Bernard Baruch: "Market timing can only be accomplished by liars."
+Jack Bogle: "I do not know of anybody who has done it successfully and consistently."
+
+"If something is too good to be true, it is too good to be true." Consistent returns without volatility are impossible — the US stock market averaged over 9% a year but only with tremendous volatility, including years when investors lost 40% of their capital.
+
+"Some behavioralists believe that the systematic errors of investors can provide opportunities for unemotional, rational investors to beat the market. These ideas are far more controversial."
+
+---
+
+## PHILIP FISHER — Common Stocks and Uncommon Profits (Ch. 3)
+
+"What attributes should a company have to give it the greatest likelihood of attaining [several hundred per cent gains] for its shareholders? There are fifteen points with which I believe the investor should concern himself."
+
+Fisher's 15 Points for evaluating growth companies:
+1. Does the company have products with sufficient market potential for sizable sales growth over at least several years?
+2. Does management have determination to develop new products when current ones are exhausted?
+3. How effective is the company's R&D relative to its size?
+4. Does the company have an above-average sales organization?
+5. Does the company have a worthwhile profit margin?
+6. What is the company doing to maintain or improve profit margins?
+7. Does the company have outstanding labor/personnel relations?
+8. Does the company have outstanding executive relations?
+9. Does the company have depth to its management?
+10. How good are the company's cost analysis and accounting controls?
+11. Are there other aspects of the business that give the investor clues about how outstanding it will be in relation to competition?
+12. Does the company have a short-range or long-range outlook in regard to profits?
+13. Will growth require financing that will dilute existing shareholders?
+14. Does management talk freely to investors about affairs when things are going well but "clam up" when troubles occur?
+15. Does the company have management of unquestionable integrity?
+
+On R&D: "Figures can be misleading. Companies vary enormously in what they include or exclude as research and development expense." Comparing R&D-to-sales ratios between companies is a crude yardstick — the quality and commercial applicability of research matters more than the dollar amount.
+
+On growth types: Companies that grow spectacularly over decades fall into two groups — those that are "fortunate and able" (like Alcoa, which benefited from trends beyond its control) and those that are "fortunate because they are able" (like Du Pont, which created its own fortune through brilliant R&D and business judgment). The latter type is the superior investment.
+
+---
+
+## GRAHAM & DODD — Security Analysis (Ch. 1)
+
+"Analysis connotes the careful study of available facts with the attempt to draw conclusions therefrom based on established principles and sound logic. It is part of the scientific method. But in applying analysis to the field of securities we encounter the serious obstacle that investment is by nature not an exact science."
+
+On intrinsic value: "The merits of an issue reflect themselves in the market price not by any automatic response or mathematical relationship but through the minds and decisions of buyers and sellers. Furthermore, the investors' mental attitude not only affects the market price but is itself affected by it." A security's intrinsic value is determined by its facts — assets, earnings, dividends, definite prospects — as distinguished from market quotations distorted by psychological excesses.
+
+On undervalued securities: "Perhaps the intelligent student would be well advised to devote his attention to the field of undervalued securities — issues, whether bonds or stocks, which are selling well below the levels apparently justified by a careful analysis of the relevant facts. Bargain hunting in securities promotes a fundamentally conservative point of view, which should constitute a valuable safeguard against speculative temptations."
+
+Earnings power: The key analytical concept. Current earnings must be normalized across business cycles. One good year does not establish earning power — test across a full cycle including downturns.
