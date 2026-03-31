@@ -125,7 +125,8 @@ def _find_close_n_days_ago(closes: list[float], n: int) -> float | None:
 
 async def get_all_indices() -> list[dict]:
     import asyncio
-    async with httpx.AsyncClient(headers={"User-Agent": "Mozilla/5.0"}) as client:
+    from services.yahoo_limiter import HEADERS as _YH
+    async with httpx.AsyncClient(headers=_YH) as client:
         raw = await asyncio.gather(*[_yahoo_index_data(cfg["yahoo"], client) for cfg in INDEX_CONFIG])
     results = []
     for cfg, d in zip(INDEX_CONFIG, raw):

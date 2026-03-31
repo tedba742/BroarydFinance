@@ -292,6 +292,162 @@ export function useLabor() {
   });
 }
 
+// Cross-Asset Correlations
+export interface CorrelationDivergence {
+  pair: string;
+  correlation_30d: number;
+  correlation_90d: number | null;
+  normal: number;
+  deviation: number;
+  severity: "HIGH" | "MEDIUM" | "REGIME_SHIFT";
+  direction: string;
+  interpretation: string;
+}
+
+export interface CorrelationRegime {
+  regime: string;
+  description: string;
+  high_divergences: number;
+  regime_shifts: number;
+}
+
+export interface CorrelationData {
+  assets: string[];
+  categories: Record<string, string[]>;
+  matrix_30d: Record<string, Record<string, number | null>>;
+  matrix_90d: Record<string, Record<string, number | null>>;
+  divergences: CorrelationDivergence[];
+  regime: CorrelationRegime;
+  error?: string;
+}
+
+export function useCorrelations() {
+  return useQuery<CorrelationData>({
+    queryKey: ["correlations"],
+    queryFn: () => apiFetch<CorrelationData>("/api/correlations"),
+  });
+}
+
+// Leading Economic Indicators
+export interface LeadingIndicatorEntry {
+  value: number | null;
+  yoy_pct?: number | null;
+  mom_pct?: number | null;
+  prev_month?: number | null;
+  signal: string;
+  unit: string;
+  description: string;
+  history: { date: string; value: number }[];
+}
+
+export interface LeadingIndicatorsData {
+  building_permits: LeadingIndicatorEntry;
+  manufacturing_hours: LeadingIndicatorEntry;
+  durable_goods_orders: LeadingIndicatorEntry;
+  financial_conditions: LeadingIndicatorEntry;
+  retail_sales: LeadingIndicatorEntry;
+  error?: string;
+}
+
+export function useLeadingIndicators() {
+  return useQuery<LeadingIndicatorsData>({
+    queryKey: ["leading-indicators"],
+    queryFn: () => apiFetch<LeadingIndicatorsData>("/api/leading-indicators"),
+  });
+}
+
+// Capital Flow Model
+export interface ClassPerformance {
+  performance: number | null;
+  direction: "UP" | "DOWN" | "FLAT";
+  n_assets: number;
+}
+
+export interface FlowRegime {
+  regime: string;
+  description: string;
+  period: string;
+}
+
+export interface RegionFlow {
+  region: string;
+  performance: number;
+  vs_global: number;
+  direction: "INFLOW" | "OUTFLOW" | "NEUTRAL";
+  assets: string[];
+}
+
+export interface CommodityBreakdown {
+  sub_class: string;
+  performance: number;
+  direction: "UP" | "DOWN" | "FLAT";
+}
+
+export interface WeeklyFlow {
+  week: number;
+  equities: number | null;
+  bonds: number | null;
+  commodities: number | null;
+  usd: number | null;
+}
+
+export interface CapitalFlowData {
+  regime: FlowRegime;
+  regimes: Record<string, FlowRegime>;
+  class_performance: Record<string, Record<string, ClassPerformance>>;
+  weekly_flows: WeeklyFlow[];
+  regions_1m: RegionFlow[];
+  regions_3m: RegionFlow[];
+  commodity_breakdown: CommodityBreakdown[];
+  error?: string;
+}
+
+export function useCapitalFlows() {
+  return useQuery<CapitalFlowData>({
+    queryKey: ["capital-flows"],
+    queryFn: () => apiFetch<CapitalFlowData>("/api/capital-flows"),
+  });
+}
+
+// Cycle Analysis
+export interface CycleInfo {
+  period_days: number;
+  period_weeks: number;
+  amplitude: number;
+  current_phase: "RISING" | "PEAKING" | "DECLINING" | "BOTTOMING";
+  cycle_value: number;
+  days_to_turn?: number;
+  next_turn?: "PEAK" | "TROUGH";
+}
+
+export interface AssetCycles {
+  asset: string;
+  label: string;
+  data_points: number;
+  cycles: CycleInfo[];
+  primary_phase: string;
+  primary_period_weeks: number;
+  days_to_turn?: number;
+  next_turn?: string;
+}
+
+export interface CycleData {
+  assets: AssetCycles[];
+  alignment: string;
+  alignment_description: string;
+  rising_count: number;
+  declining_count: number;
+  total_assets: number;
+  error?: string;
+}
+
+export function useCycles() {
+  return useQuery<CycleData>({
+    queryKey: ["cycles"],
+    queryFn: () => apiFetch<CycleData>("/api/cycles"),
+  });
+}
+
 // AI Analysis — Macro
 export interface MacroAnalysisData {
   analysis: string | null;
@@ -299,6 +455,50 @@ export interface MacroAnalysisData {
   model?: string;
   date?: string;
   snapshot?: string;
+}
+
+// Quant factor scores
+export interface QuantScores {
+  value_score: number;
+  quality_score: number;
+  momentum_score: number;
+  growth_score: number;
+  risk_score: number;
+  composite_score: number;
+  universe_size: number;
+  universe_mean_composite: number;
+}
+
+export interface PortfolioRisk {
+  num_stocks: number;
+  avg_composite: number;
+  factor_exposures: {
+    value: number;
+    quality: number;
+    momentum: number;
+    growth: number;
+    risk: number;
+  };
+  factor_diversification: number;
+  factor_tilts: string[];
+  signals: {
+    value_spread: number;
+    quality_spread: number;
+    momentum_spread: number;
+  };
+}
+
+// Price & Risk Statistics
+export interface PriceStats {
+  current_price: number;
+  total_return_pct: number;
+  annualized_volatility: number | null;
+  max_drawdown_pct: number;
+  high_52w: number;
+  low_52w: number;
+  pct_from_52w_high: number;
+  data_points: number;
+  period?: string;
 }
 
 // AI Analysis — Structured Stock
@@ -320,6 +520,8 @@ export interface StockAnalysisResult {
   verdict?: string;
   conviction?: string;
   verdict_reasoning?: string;
+  quant_scores?: QuantScores;
+  price_stats?: PriceStats;
   sources?: string[];
   raw_analysis?: string;
   parse_error?: boolean;
@@ -327,6 +529,7 @@ export interface StockAnalysisResult {
 
 export interface StockAnalysisData {
   stocks: StockAnalysisResult[];
+  portfolio_risk?: PortfolioRisk;
   error: string | null;
   model?: string;
   date?: string;

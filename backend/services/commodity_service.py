@@ -7,10 +7,9 @@ import httpx
 from cachetools import TTLCache
 
 from config import settings
+from services.yahoo_limiter import HEADERS as YAHOO_HEADERS
 
 _cache: TTLCache = TTLCache(maxsize=4, ttl=settings.cache_ttl_quotes)
-
-YAHOO_HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 SYMBOLS = {
     "copper": "HG=F",

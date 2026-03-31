@@ -20,6 +20,14 @@ from services.ai_analysis_service import (
     generate_stock_analyses,
 )
 from services.web_research_service import research_company
+from services.leading_indicators_service import get_leading_indicators
+from services.correlation_service import get_correlation_matrix
+from services.capital_flow_service import get_capital_flows
+from services.cycle_service import get_cycle_analysis
+from services.quant_scoring_service import (
+    get_scores_for_stocks,
+    compute_portfolio_risk,
+)
 
 router = APIRouter()
 
@@ -95,6 +103,26 @@ async def labor():
     return await get_labor()
 
 
+@router.get("/leading-indicators")
+async def leading_indicators():
+    return await get_leading_indicators()
+
+
+@router.get("/correlations")
+async def correlations():
+    return await get_correlation_matrix()
+
+
+@router.get("/capital-flows")
+async def capital_flows():
+    return await get_capital_flows()
+
+
+@router.get("/cycles")
+async def cycles():
+    return await get_cycle_analysis()
+
+
 class AnalysisRequest(BaseModel):
     stock_ids: list[str] = []
 
@@ -123,6 +151,19 @@ async def analysis_macro():
 async def analysis_stocks(body: StockAnalysisRequest):
     """Stock-only structured analysis (independent from macro)."""
     return await generate_stock_analyses(stock_ids=body.stock_ids)
+
+
+# Quant factor scores
+@router.post("/quant/scores")
+async def quant_scores(body: StockAnalysisRequest):
+    """Multi-factor scores for selected stocks (cross-sectional ranking)."""
+    return get_scores_for_stocks(body.stock_ids)
+
+
+@router.post("/quant/portfolio")
+async def quant_portfolio(body: StockAnalysisRequest):
+    """Portfolio-level risk analysis: factor exposures, concentration, tilts."""
+    return compute_portfolio_risk(body.stock_ids)
 
 
 # Combined (backward compatible)

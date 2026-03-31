@@ -11,10 +11,10 @@ from datetime import datetime
 import httpx
 from cachetools import TTLCache
 
+from services.yahoo_limiter import HEADERS as YAHOO_HEADERS
+
 _gdp_cache: TTLCache = TTLCache(maxsize=4, ttl=43200)  # 12 hours
 _wilshire_cache: TTLCache = TTLCache(maxsize=4, ttl=900)  # 15 min
-
-YAHOO_HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 # Wilshire 5000 index level to market cap conversion
 # As of 2024-2025, Wilshire 5000 level ~65000 ≈ $55T market cap

@@ -74,6 +74,7 @@ pip install -r requirements.txt
 ```bash
 cd frontend
 npm install
+np, run
 ```
 
 ### 4. Börsdata (optional)
@@ -93,7 +94,7 @@ Install [Ollama](https://ollama.ai), then:
 ```bash
 ollama pull gemma2:9b
 ```
-
+Can also be used: gemma3:12b-it-qat
 ## Running
 
 Start both in separate terminals:

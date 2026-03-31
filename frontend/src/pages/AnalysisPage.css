@@ -304,7 +304,7 @@
 
 .stock-card__field {
   padding: 12px 16px;
-  background: var(--bg-page, #f8f9fa);
+  background: var(--bg-secondary);
   border-radius: var(--radius);
   border: 1px solid var(--border);
 }
@@ -451,6 +451,203 @@
   margin-bottom: 2px;
 }
 
+/* ---------------------------------------------------- */
+/* Quant factor score bar                                */
+/* ---------------------------------------------------- */
+
+.quant-bar {
+  padding: 14px 16px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 20px;
+}
+
+.quant-bar__label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 10px;
+}
+
+.quant-bar__factors {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.quant-bar__factor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quant-bar__factor-name {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 62px;
+  text-transform: capitalize;
+}
+
+.quant-bar__track {
+  flex: 1;
+  height: 6px;
+  background: var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+  min-width: 40px;
+}
+
+.quant-bar__fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.3s;
+}
+
+.quant-bar__val {
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 24px;
+  text-align: right;
+}
+
+/* ---------------------------------------------------- */
+/* Portfolio risk panel                                  */
+/* ---------------------------------------------------- */
+
+.portfolio-risk {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px 28px;
+  margin-bottom: 24px;
+}
+
+.portfolio-risk__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+
+.portfolio-risk__exposures h4,
+.portfolio-risk__stats h4 {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 12px 0;
+}
+
+.portfolio-risk__bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.portfolio-risk__bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.portfolio-risk__bar-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 72px;
+  text-transform: capitalize;
+}
+
+.portfolio-risk__bar-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  min-width: 24px;
+  text-align: right;
+}
+
+.portfolio-risk__stat {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.portfolio-risk__stat span {
+  color: var(--text-muted);
+}
+
+.portfolio-risk__stat strong {
+  color: var(--text-primary);
+}
+
+.portfolio-risk__tilts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.portfolio-risk__tilt-tag {
+  display: inline-block;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(139, 92, 246, 0.08);
+  color: #7c3aed;
+  border: 1px solid rgba(139, 92, 246, 0.2);
+  border-radius: 12px;
+}
+
+/* ---------------------------------------------------- */
+/* Price & risk stats bar                               */
+/* ---------------------------------------------------- */
+
+.price-stats {
+  padding: 14px 16px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 20px;
+}
+
+.price-stats__label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 10px;
+}
+
+.price-stats__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.price-stats__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.price-stats__key {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.price-stats__val {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
 /* Responsive */
 @media (max-width: 768px) {
   .stock-card__grid {
@@ -458,5 +655,14 @@
   }
   .stock-card__cases {
     grid-template-columns: 1fr;
+  }
+  .portfolio-risk__grid {
+    grid-template-columns: 1fr;
+  }
+  .quant-bar__factors {
+    grid-template-columns: 1fr 1fr;
+  }
+  .price-stats__grid {
+    grid-template-columns: 1fr 1fr;
   }
 }

@@ -2,6 +2,7 @@ import {
   useBuffett, useCurrencies, useRegime,
   useCape, useMarginDebt, useFedFunds, useCentralBanks, useCommodities,
   useM2, useDXY, useSentiment, useCreditHealth, useInflation, useLabor,
+  useLeadingIndicators, useCorrelations, useCapitalFlows, useCycles,
 } from "../api/macro";
 import BuffettCard from "../components/macro/BuffettCard";
 import CurrencyGrid from "../components/macro/CurrencyGrid";
@@ -17,6 +18,10 @@ import SentimentCard from "../components/macro/SentimentCard";
 import CreditHealthCard from "../components/macro/CreditHealthCard";
 import InflationCard from "../components/macro/InflationCard";
 import LaborCard from "../components/macro/LaborCard";
+import LeadingIndicatorsCard from "../components/macro/LeadingIndicatorsCard";
+import CorrelationMatrix from "../components/macro/CorrelationMatrix";
+import CapitalFlowPanel from "../components/macro/CapitalFlowPanel";
+import CyclePanel from "../components/macro/CyclePanel";
 import SectionHeader from "../components/shared/SectionHeader";
 import LoadingSpinner from "../components/shared/LoadingSpinner";
 import ErrorBanner from "../components/shared/ErrorBanner";
@@ -36,6 +41,10 @@ export default function MacroPage() {
   const inflation = useInflation();
   const labor = useLabor();
   const commodities = useCommodities();
+  const leadingIndicators = useLeadingIndicators();
+  const correlations = useCorrelations();
+  const capitalFlows = useCapitalFlows();
+  const cycles = useCycles();
   const currencies = useCurrencies();
 
   return (
@@ -53,6 +62,36 @@ export default function MacroPage() {
         {regime.isLoading && <LoadingSpinner />}
         {regime.error && <ErrorBanner message="Failed to load regime data." />}
         {regime.data && <RegimePanel data={regime.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Cross-Asset Correlations</h3>
+        <p className="page__section-subtitle">
+          Rolling correlations between equities, bonds, VIX, dollar, gold, oil, and copper. When correlations break from norms, regime shifts are underway.
+        </p>
+        {correlations.isLoading && <LoadingSpinner />}
+        {correlations.error && <ErrorBanner message="Failed to load correlation data." />}
+        {correlations.data && <CorrelationMatrix data={correlations.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Capital Flows</h3>
+        <p className="page__section-subtitle">
+          Armstrong-inspired capital rotation model. Tracks money flowing between equities, bonds, commodities, and USD across regions.
+        </p>
+        {capitalFlows.isLoading && <LoadingSpinner />}
+        {capitalFlows.error && <ErrorBanner message="Failed to load capital flow data." />}
+        {capitalFlows.data && !capitalFlows.data.error && <CapitalFlowPanel data={capitalFlows.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Cycle Detection</h3>
+        <p className="page__section-subtitle">
+          FFT-based dominant cycle identification. Finds the strongest price cycles and projects current phase for each major asset.
+        </p>
+        {cycles.isLoading && <LoadingSpinner />}
+        {cycles.error && <ErrorBanner message="Failed to load cycle data." />}
+        {cycles.data && !cycles.data.error && <CyclePanel data={cycles.data} />}
       </section>
 
       <section className="page__section">
@@ -143,6 +182,16 @@ export default function MacroPage() {
         {labor.isLoading && <LoadingSpinner />}
         {labor.error && <ErrorBanner message="Failed to load labor data." />}
         {labor.data && <LaborCard data={labor.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Leading Indicators</h3>
+        <p className="page__section-subtitle">
+          Building permits, manufacturing hours, durable goods, financial conditions, retail sales. These lead the economy by 3-9 months.
+        </p>
+        {leadingIndicators.isLoading && <LoadingSpinner />}
+        {leadingIndicators.error && <ErrorBanner message="Failed to load leading indicators." />}
+        {leadingIndicators.data && <LeadingIndicatorsCard data={leadingIndicators.data} />}
       </section>
 
       <section className="page__section">

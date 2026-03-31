@@ -31,8 +31,17 @@ from services.commodity_service import get_commodities
 from services.currency_service import get_all_currencies
 from services.inflation_service import get_inflation
 from services.labor_service import get_labor
+from services.bond_aggregator import get_all_bonds
+from services.erp_calculator import calculate_all_erp
 from services.web_research_service import research_companies
 from services.borsdata_service import get_all_companies
+from services.quant_scoring_service import get_scores_for_stocks, compute_portfolio_risk
+from services.leading_indicators_service import get_leading_indicators
+from services.correlation_service import get_correlation_matrix
+from services.capital_flow_service import get_capital_flows
+from services.cycle_service import get_cycle_analysis
+from services.edgar_service import get_company_filings
+from services.price_history_service import get_price_history, resolve_ticker
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +110,12 @@ async def _gather_macro_snapshot() -> str:
         fx = await get_all_currencies()
         infl = await get_inflation()
         labor = await get_labor()
+        bonds = await get_all_bonds()
+        erp_result = await calculate_all_erp()
+        leading = await get_leading_indicators()
+        corr = await get_correlation_matrix()
+        flows = await get_capital_flows()
+        cycles = await get_cycle_analysis()
     except Exception as e:
         logger.error("Failed to gather macro data: %s", e)
         return "Error gathering macro data."
@@ -127,6 +142,94 @@ async def _gather_macro_snapshot() -> str:
         f"Fed Balance Sheet: ${cb.get('fed', {}).get('current_t')}T (from peak: {cb.get('fed', {}).get('from_peak_pct')}%, 1Y: {cb.get('fed', {}).get('change_1y_pct')}%)",
         f"ECB Balance Sheet: €{cb.get('ecb', {}).get('current_t')}T (from peak: {cb.get('ecb', {}).get('from_peak_pct')}%, 1Y: {cb.get('ecb', {}).get('change_1y_pct')}%)",
         "",
+        "## Global Bond Yields",
+    ]
+
+    # Group bonds by country, show key tenors (2Y, 10Y, 30Y)
+    KEY_TENORS = {"2Y", "5Y", "10Y", "30Y"}
+    bonds_by_country: dict[str, list] = {}
+    for b in bonds:
+        if b.stale or b.current_yield is None:
+            continue
+        if b.tenor not in KEY_TENORS:
+            continue
+        bonds_by_country.setdefault(b.country, []).append(b)
+
+    COUNTRY_NAMES = {
+        "US": "United States", "DE": "Germany", "GB": "United Kingdom",
+        "JP": "Japan", "SE": "Sweden", "FR": "France", "NL": "Netherlands",
+        "NO": "Norway", "DK": "Denmark", "FI": "Finland",
+    }
+    TENOR_ORDER = {"2Y": 0, "5Y": 1, "10Y": 2, "30Y": 3}
+    for country in ["US", "DE", "GB", "JP", "SE", "FR", "NO"]:
+        cty_bonds = bonds_by_country.get(country, [])
+        if not cty_bonds:
+            continue
+        cty_bonds.sort(key=lambda b: TENOR_ORDER.get(b.tenor, 9))
+        parts = []
+        for b in cty_bonds:
+            chg_parts = []
+            if b.change_1w is not None:
+                chg_parts.append(f"1W:{b.change_1w:+.0f}bp")
+            if b.change_1m is not None:
+                chg_parts.append(f"1M:{b.change_1m:+.0f}bp")
+            if b.change_3m is not None:
+                chg_parts.append(f"3M:{b.change_3m:+.0f}bp")
+            chg = f" ({', '.join(chg_parts)})" if chg_parts else ""
+            parts.append(f"{b.tenor}:{b.current_yield:.2f}%{chg}")
+        lines.append(f"  {COUNTRY_NAMES.get(country, country)}: {' | '.join(parts)}")
+
+    # Yield curve slopes (from bonds data)
+    us_2y = next((b.current_yield for b in bonds if b.country == "US" and b.tenor == "2Y" and not b.stale), None)
+    us_10y = next((b.current_yield for b in bonds if b.country == "US" and b.tenor == "10Y" and not b.stale), None)
+    us_30y = next((b.current_yield for b in bonds if b.country == "US" and b.tenor == "30Y" and not b.stale), None)
+    de_2y = next((b.current_yield for b in bonds if b.country == "DE" and b.tenor == "2Y" and not b.stale), None)
+    de_10y = next((b.current_yield for b in bonds if b.country == "DE" and b.tenor == "10Y" and not b.stale), None)
+
+    if us_2y is not None and us_10y is not None:
+        spread_2_10 = round(us_10y - us_2y, 2)
+        curve_shape = "inverted" if spread_2_10 < 0 else "flat" if spread_2_10 < 0.25 else "normal"
+        lines.append(f"  US 2Y/10Y Spread: {spread_2_10:+.2f}% ({curve_shape})")
+    if us_10y is not None and us_30y is not None:
+        spread_10_30 = round(us_30y - us_10y, 2)
+        lines.append(f"  US 10Y/30Y Spread: {spread_10_30:+.2f}%")
+    if de_2y is not None and de_10y is not None:
+        de_spread = round(de_10y - de_2y, 2)
+        lines.append(f"  DE 2Y/10Y Spread: {de_spread:+.2f}%")
+
+    # ERP section
+    erp_data = erp_result.erp_data if hasattr(erp_result, "erp_data") else erp_result.get("erp_data", [])
+    if erp_data:
+        lines.extend(["", "## Equity Risk Premium (Earnings Yield − 10Y Bond Yield)"])
+        for e in erp_data:
+            erp_val = getattr(e, "erp", None) if hasattr(e, "erp") else e.get("erp")
+            if erp_val is None:
+                continue
+            idx = getattr(e, "index_name", "") if hasattr(e, "index_name") else e.get("index_name", "")
+            pe = getattr(e, "pe_ratio", None) if hasattr(e, "pe_ratio") else e.get("pe_ratio")
+            ey = getattr(e, "earnings_yield", None) if hasattr(e, "earnings_yield") else e.get("earnings_yield")
+            by = getattr(e, "bond_yield_10y", None) if hasattr(e, "bond_yield_10y") else e.get("bond_yield_10y")
+            sig = getattr(e, "signal", "?") if hasattr(e, "signal") else e.get("signal", "?")
+            hist = getattr(e, "historical_avg_erp", None) if hasattr(e, "historical_avg_erp") else e.get("historical_avg_erp")
+            tina = getattr(e, "tina_active", False) if hasattr(e, "tina_active") else e.get("tina_active", False)
+            dur = getattr(e, "duration_warning", False) if hasattr(e, "duration_warning") else e.get("duration_warning", False)
+
+            pe_str = f"P/E:{pe:.1f}x" if pe else "P/E:—"
+            ey_str = f"EY:{ey:.2f}%" if ey else "EY:—"
+            by_str = f"10Y:{by:.2f}%" if by else "10Y:—"
+            erp_str = f"ERP:{erp_val:+.2f}%"
+            hist_str = f"(hist avg: {hist:.1f}%)" if hist else ""
+            flags = []
+            if tina:
+                flags.append("TINA")
+            if dur:
+                flags.append("DURATION-WARNING")
+            flag_str = f" [{', '.join(flags)}]" if flags else ""
+
+            lines.append(f"  {idx}: {pe_str} | {ey_str} | {by_str} | {erp_str} {hist_str} — signal: {sig}{flag_str}")
+
+    lines.extend([
+        "",
         "## Leverage & Speculation",
         f"Margin Debt: ${md.get('level_bn')}B (YoY: {md.get('yoy_change_pct')}%, QoQ: {md.get('qoq_change_pct')}%, signal: {md.get('signal')})",
         "",
@@ -145,7 +248,7 @@ async def _gather_macro_snapshot() -> str:
         f"Brent Oil: ${comm.get('brent', {}).get('price')} (1D: {comm.get('brent', {}).get('change_1d')}%, 1M: {comm.get('brent', {}).get('change_1m')}%)",
         "",
         "## Currencies",
-    ]
+    ])
     for pair in fx:
         lines.append(f"{pair.get('flag', '')} {pair.get('pair')}: {pair.get('rate')} (1D: {pair.get('change_1d')}%, 1W: {pair.get('change_1w')}%, 1M: {pair.get('change_1m')}%)")
 
@@ -168,6 +271,111 @@ async def _gather_macro_snapshot() -> str:
         f"Unemployment Rate: {ur.get('value')}% ({ur.get('signal')}, 1Y change: {ur.get('change_1y')}pp)",
         f"Initial Jobless Claims (4W avg): {cl.get('four_week_avg')}K ({cl.get('signal')}, YoY: {cl.get('yoy_pct')}%)",
     ])
+
+    # Leading indicators
+    if not leading.get("error"):
+        bp = leading.get("building_permits", {})
+        mh = leading.get("manufacturing_hours", {})
+        dg = leading.get("durable_goods_orders", {})
+        fc = leading.get("financial_conditions", {})
+        rs = leading.get("retail_sales", {})
+        lines.extend([
+            "",
+            "## Leading Economic Indicators",
+            f"Building Permits: {bp.get('value')}K ({bp.get('signal')}, YoY: {bp.get('yoy_pct')}%, MoM: {bp.get('mom_pct')}%)",
+            f"Avg Weekly Hours (Manufacturing): {mh.get('value')}h ({mh.get('signal')}, prev: {mh.get('prev_month')}h)",
+            f"Durable Goods Orders: ${dg.get('value')}B (YoY: {dg.get('yoy_pct')}%, MoM: {dg.get('mom_pct')}%)",
+            f"Chicago Fed NFCI: {fc.get('value')} ({fc.get('signal')})",
+            f"Retail Sales: ${rs.get('value')}B (YoY: {rs.get('yoy_pct')}%, MoM: {rs.get('mom_pct')}%)",
+        ])
+
+    # Cross-asset correlations (15-asset universe)
+    if not corr.get("error"):
+        cr = corr.get("regime", {})
+        lines.extend([
+            "",
+            "## Cross-Asset Correlations (30-Day Rolling)",
+            f"Correlation Regime: {cr.get('regime', '?')} — {cr.get('description', '')}",
+            f"High divergences: {cr.get('high_divergences', 0)}, Regime shifts: {cr.get('regime_shifts', 0)}",
+        ])
+        m30 = corr.get("matrix_30d", {})
+        m90 = corr.get("matrix_90d", {})
+        # Key cross-asset pairs (most informative for macro analysis)
+        key_pairs = [
+            ("SPX", "UST", "S&P500/Bonds"),
+            ("SPX", "VIX", "S&P500/VIX"),
+            ("SPX", "DXY", "S&P500/Dollar"),
+            ("SPX", "GOLD", "S&P500/Gold"),
+            ("SPX", "WTI", "S&P500/Oil"),
+            ("SPX", "COPPER", "S&P500/Copper"),
+            ("SPX", "NIKKEI", "S&P500/Nikkei"),
+            ("SPX", "STOXX50", "S&P500/EuroStoxx"),
+            ("SPX", "OMX30", "S&P500/OMX30"),
+            ("NDX", "VIX", "NASDAQ/VIX"),
+            ("DXY", "GOLD", "Dollar/Gold"),
+            ("GOLD", "SILVER", "Gold/Silver"),
+            ("GOLD", "UST", "Gold/Bonds"),
+            ("WTI", "BRENT", "WTI/Brent"),
+            ("WTI", "COPPER", "Oil/Copper"),
+            ("WTI", "NATGAS", "Oil/NatGas"),
+            ("COPPER", "STOXX50", "Copper/EuroStoxx"),
+            ("COPPER", "NIKKEI", "Copper/Nikkei"),
+        ]
+        for a, b, label in key_pairs:
+            v30 = m30.get(a, {}).get(b)
+            v90 = m90.get(a, {}).get(b)
+            if v30 is not None:
+                v90_str = f", 90d={v90:+.2f}" if v90 is not None else ""
+                lines.append(f"  {label}: {v30:+.2f} (30d{v90_str})")
+
+        divs = corr.get("divergences", [])
+        if divs:
+            lines.append(f"  ACTIVE DIVERGENCES ({len(divs)}):")
+            for d in divs:
+                lines.append(f"    [{d['severity']}] {d['pair']}: 30d={d['correlation_30d']:+.2f}, "
+                             f"normal={d['normal']:+.2f}, dev={d['deviation']:+.2f}")
+                lines.append(f"      → {d['interpretation']}")
+
+    # Capital flow model
+    if not flows.get("error"):
+        fr = flows.get("regime", {})
+        lines.extend([
+            "",
+            "## Capital Flow Regime (Armstrong-inspired)",
+            f"Primary Regime: {fr.get('regime', '?')} — {fr.get('description', '')}",
+        ])
+        for label in ["1W", "1M", "3M"]:
+            r = flows.get("regimes", {}).get(label, {})
+            cp = flows.get("class_performance", {}).get(label, {})
+            parts = []
+            for cls in ["Equities", "Bonds", "Commodities", "USD"]:
+                perf = cp.get(cls, {})
+                val = perf.get("performance")
+                if val is not None:
+                    parts.append(f"{cls}: {val:+.1f}%")
+            lines.append(f"  {label}: {r.get('regime', '?')} | {' | '.join(parts)}")
+
+        regions = flows.get("regions_1m", [])
+        if regions:
+            lines.append("  Regional rotation (1M):")
+            for reg in regions:
+                lines.append(f"    {reg['region']}: {reg['performance']:+.1f}% "
+                             f"(vs global: {reg['vs_global']:+.1f}%, {reg['direction']})")
+
+    # Cycle analysis
+    if not cycles.get("error"):
+        lines.extend([
+            "",
+            f"## Cycle Analysis (FFT-based)",
+            f"Alignment: {cycles.get('alignment', '?')} — {cycles.get('alignment_description', '')}",
+            f"  Rising/Bottoming: {cycles.get('rising_count', 0)} | Declining/Peaking: {cycles.get('declining_count', 0)}",
+        ])
+        for a in cycles.get("assets", []):
+            primary = a.get("cycles", [{}])[0]
+            turn_str = ""
+            if a.get("days_to_turn") is not None:
+                turn_str = f", next {a.get('next_turn', '?').lower()} in ~{a['days_to_turn']}d"
+            lines.append(f"  {a['label']}: {a['primary_phase']} ({primary.get('period_weeks', '?')}w cycle{turn_str})")
 
     companies = get_all_companies()
     if companies:
@@ -331,11 +539,38 @@ note Mr. Market is offering prices driven by emotion, not fundamentals.
 
 1. Identify the 3-5 most important signals — cite exact numbers (e.g. "CAPE at 34.2x vs mean 17.1x")
 2. Assess the current macro regime (risk-on, risk-off, transition) with evidence
-3. Margin of safety analysis: how much buffer before valuations become dangerous?
-4. Highlight divergences or contradictions between indicators
-5. Actionable positioning (equities, bonds, commodities, cash)
-6. Flag biggest risks for permanent capital loss
-7. Conviction level (LOW/MEDIUM/HIGH) and what data would change your view
+3. **Bond market analysis**: interpret yield curve shape (inverted/flat/normal), cross-country yield \
+differentials (US vs DE vs JP), and recent yield movements. An inverted curve historically signals \
+recession risk. Rising yields tighten financial conditions. Compare short vs long end moves.
+4. **Equity Risk Premium**: compare ERP across markets — which markets offer the best compensation \
+for equity risk vs bonds? Flag TINA conditions (bonds yield < 2%) or duration warnings (high P/E + \
+high bond yields). Compare current ERP to historical averages — is equity cheap or expensive vs bonds?
+5. Margin of safety analysis: how much buffer before valuations become dangerous?
+6. Highlight divergences or contradictions between indicators (e.g. ERP says equities cheap but \
+CAPE says expensive — what does that mean?)
+7. Actionable positioning (equities, bonds, commodities, cash) — include specific bond duration \
+recommendations (short/intermediate/long) and geographic preferences based on yield differentials
+8. **Leading indicators**: interpret building permits, manufacturing hours, durable goods orders, \
+NFCI, and retail sales. These lead the economy by 3-9 months. Declining permits + falling \
+manufacturing hours + tightening NFCI = recession setup. Cross-reference with yield curve signal.
+9. **Cross-asset correlations** (Simons-inspired): analyze the 30d rolling correlation matrix. \
+When correlations break from historical norms, regimes are shifting. Key signals: \
+(a) SPX/VIX correlation weakening = complacency, (b) stocks and bonds falling together = stagflation risk, \
+(c) equity indices decoupling (SPX vs Nikkei/Stoxx) = regional divergence, (d) gold/dollar both rising = \
+extreme safe-haven demand, (e) oil/copper diverging = demand destruction. Flag ALL active divergences \
+and explain what they mean for positioning. This is the most forward-looking signal in the dataset.
+10. **Capital flow regime** (Armstrong-inspired): identify where capital is flowing — equities vs bonds vs \
+commodities vs USD. The 1W/1M/3M regime comparison shows whether the current flow is accelerating or \
+reversing. Regional rotation shows which geographies are attracting/losing capital. Key regimes: \
+RISK_ON (into equities), RISK_OFF (into bonds/USD), STAGFLATION (equities down + commodities up), \
+DEFLATION (bonds up + everything else down), DOLLAR_SQUEEZE (USD surging). Cross-reference with \
+correlation data and leading indicators.
+11. **Cycle analysis**: interpret the FFT-derived dominant cycles. When most assets are RISING/BOTTOMING, \
+cyclical tailwind. When most are DECLINING/PEAKING, headwind. The "days to turn" projection is \
+probabilistic — use it for timing awareness, not precise predictions. Cross-reference cycle alignment \
+with the capital flow regime for conviction.
+12. Flag biggest risks for permanent capital loss
+13. Conviction level (LOW/MEDIUM/HIGH) and what data would change your view
 
 CRITICAL: Every claim MUST cite a specific number from the data. Never say "elevated" without the value.
 
@@ -446,10 +681,44 @@ async def _analyze_stock_structured(
     compressed_research: str,
     macro_context: str,
     principles: str,
+    quant_scores: dict | None = None,
+    edgar_summary: str = "",
+    price_stats: dict | None = None,
 ) -> dict | None:
     """Run structured JSON analysis for a single stock."""
     fundamentals = _format_stock_fundamentals(company)
     name = company.get("name", "Unknown")
+
+    quant_section = ""
+    if quant_scores:
+        quant_section = f"""
+Quantitative Factor Scores (cross-sectional percentile ranks across {quant_scores.get('universe_size', '?')} stocks):
+  Value Score: {quant_scores.get('value_score', '?')}/100 (higher = cheaper relative to universe)
+  Quality Score: {quant_scores.get('quality_score', '?')}/100 (margins, profitability, low dilution)
+  Momentum Score: {quant_scores.get('momentum_score', '?')}/100 (price momentum vs universe)
+  Growth Score: {quant_scores.get('growth_score', '?')}/100 (earnings growth, PEG efficiency)
+  Risk Score: {quant_scores.get('risk_score', '?')}/100 (higher = MORE risky)
+  Composite Score: {quant_scores.get('composite_score', '?')}/100 (weighted multi-factor, universe mean: {quant_scores.get('universe_mean_composite', '?')})
+"""
+
+    edgar_section = ""
+    if edgar_summary:
+        edgar_section = f"""
+SEC Filing Summary (10-K/10-Q):
+{edgar_summary}
+"""
+
+    price_section = ""
+    if price_stats:
+        price_section = f"""
+Price & Risk Statistics:
+  Current Price: ${price_stats.get('current_price', '?')}
+  Total Return ({price_stats.get('period', '1Y')}): {price_stats.get('total_return_pct', '?')}%
+  Annualized Volatility: {price_stats.get('annualized_volatility', '?')}%
+  Max Drawdown: {price_stats.get('max_drawdown_pct', '?')}%
+  52-Week High: ${price_stats.get('high_52w', '?')} | Low: ${price_stats.get('low_52w', '?')}
+  From 52W High: {price_stats.get('pct_from_52w_high', '?')}%
+"""
 
     prompt = f"""{STOCK_JSON_PROMPT.format(company_name=name)}
 
@@ -463,7 +732,7 @@ Macro context:
 
 Börsdata Fundamentals:
 {fundamentals}
-
+{quant_section}{edgar_section}{price_section}
 Web Research Brief:
 {compressed_research}
 
@@ -537,10 +806,15 @@ async def generate_stock_analyses(stock_ids: list[str]) -> dict:
     macro_context = await _build_macro_context_brief()
     principles = _load_investment_principles()
 
+    # Compute quant factor scores for selected stocks
+    quant_scores_map = get_scores_for_stocks(stock_ids)
+    portfolio_risk = compute_portfolio_risk(stock_ids) if len(stock_ids) > 1 else None
+
     # Per-stock: compress → structured analysis
     stock_results = []
     for company in selected:
         name = company.get("name", "")
+        stock_id = company.get("id", "")
         research = research_results.get(name)
 
         # Compress research
@@ -553,18 +827,57 @@ async def generate_stock_analyses(stock_ids: list[str]) -> dict:
         else:
             compressed = "No web research data available for this company."
 
+        # Get quant scores for this stock
+        quant = quant_scores_map.get(stock_id)
+
+        # Fetch EDGAR filings (US stocks only, best-effort)
+        edgar_summary = ""
+        try:
+            logger.info("Fetching EDGAR filings for %s...", name)
+            edgar = await get_company_filings(name)
+            if edgar.get("filings"):
+                parts = []
+                for f in edgar["filings"]:
+                    preview = f.get("text_preview", "")[:5000]
+                    if preview:
+                        parts.append(f"[{f['form']} filed {f['date']}]\n{preview}")
+                edgar_summary = "\n\n".join(parts) if parts else ""
+        except Exception as e:
+            logger.warning("EDGAR fetch failed for %s: %s", name, e)
+
+        # Fetch price history & stats (best-effort)
+        price_stats = None
+        try:
+            ticker = await resolve_ticker(name)
+            if ticker:
+                logger.info("Fetching price history for %s (%s)...", name, ticker)
+                price_data = await get_price_history(ticker, range_str="1y", interval="1d")
+                if price_data.get("stats"):
+                    price_stats = price_data["stats"]
+                    price_stats["period"] = "1Y"
+        except Exception as e:
+            logger.warning("Price history failed for %s: %s", name, e)
+
         # Structured analysis
         logger.info("Analyzing %s (structured)...", name)
-        result = await _analyze_stock_structured(company, compressed, macro_context, principles)
+        result = await _analyze_stock_structured(
+            company, compressed, macro_context, principles,
+            quant_scores=quant, edgar_summary=edgar_summary, price_stats=price_stats,
+        )
 
         if result:
-            # Attach sources to result
+            # Attach quant scores, price stats, and sources to result
+            if quant:
+                result["quant_scores"] = quant
+            if price_stats:
+                result["price_stats"] = price_stats
             if research and research.get("sources"):
                 result["sources"] = research["sources"][:8]
             stock_results.append(result)
 
     output = {
         "stocks": stock_results,
+        "portfolio_risk": portfolio_risk,
         "error": None,
         "model": settings.ollama_model,
         "date": date.today().isoformat(),

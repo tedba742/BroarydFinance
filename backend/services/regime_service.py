@@ -11,11 +11,10 @@ from cachetools import TTLCache
 
 from config import settings
 from services.riksbank_service import get_current_yield
+from services.yahoo_limiter import HEADERS as YAHOO_HEADERS
 
 _vix_cache: TTLCache = TTLCache(maxsize=4, ttl=settings.cache_ttl_quotes)
 _hy_cache: TTLCache = TTLCache(maxsize=4, ttl=43200)  # 12 hours
-
-YAHOO_HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 
 async def _fetch_vix() -> dict:

@@ -4,6 +4,9 @@ import type {
   MacroAnalysisData,
   StockAnalysisData,
   StockAnalysisResult,
+  QuantScores,
+  PortfolioRisk,
+  PriceStats,
 } from "../api/macro";
 import { BASE } from "../api/queryClient";
 import SectionHeader from "../components/shared/SectionHeader";
@@ -195,6 +198,11 @@ export default function AnalysisPage() {
           </div>
         )}
 
+        {/* Portfolio risk panel */}
+        {stockData?.portfolio_risk && (
+          <PortfolioRiskPanel risk={stockData.portfolio_risk} />
+        )}
+
         {/* Stock results — structured cards */}
         {stockData?.stocks && stockData.stocks.length > 0 && (
           <div className="analysis-stock-results">
@@ -266,6 +274,12 @@ function StockCard({ stock }: { stock: StockAnalysisResult }) {
       {stock.verdict_reasoning && (
         <p className="stock-card__reasoning">{stock.verdict_reasoning}</p>
       )}
+
+      {/* Quant factor scores */}
+      {stock.quant_scores && <QuantScoreBar scores={stock.quant_scores} />}
+
+      {/* Price & risk stats */}
+      {stock.price_stats && <PriceStatsBar stats={stock.price_stats} />}
 
       <div className="stock-card__grid">
         <CardField label="Revenue Growth" value={stock.revenue_growth} />
@@ -349,6 +363,164 @@ function CardField({
     <div className="stock-card__field">
       <span className="stock-card__field-label">{label}</span>
       <p className="stock-card__field-value">{value}</p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Quant factor score bar                                              */
+/* ------------------------------------------------------------------ */
+
+function QuantScoreBar({ scores }: { scores: QuantScores }) {
+  const factors: { key: keyof QuantScores; label: string; invert?: boolean }[] = [
+    { key: "composite_score", label: "Composite" },
+    { key: "value_score", label: "Value" },
+    { key: "quality_score", label: "Quality" },
+    { key: "momentum_score", label: "Momentum" },
+    { key: "growth_score", label: "Growth" },
+    { key: "risk_score", label: "Risk", invert: true },
+  ];
+
+  return (
+    <div className="quant-bar">
+      <span className="quant-bar__label">
+        Factor Scores (vs {scores.universe_size} stocks)
+      </span>
+      <div className="quant-bar__factors">
+        {factors.map(({ key, label, invert }) => {
+          const val = scores[key] as number;
+          const color = invert
+            ? val >= 70 ? "var(--red, #dc2626)" : val <= 30 ? "#059669" : "#d97706"
+            : val >= 70 ? "#059669" : val <= 30 ? "var(--red, #dc2626)" : "#d97706";
+          return (
+            <div key={key} className="quant-bar__factor">
+              <span className="quant-bar__factor-name">{label}</span>
+              <div className="quant-bar__track">
+                <div
+                  className="quant-bar__fill"
+                  style={{ width: `${val}%`, background: color }}
+                />
+              </div>
+              <span className="quant-bar__val" style={{ color }}>{val}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Portfolio risk panel                                                */
+/* ------------------------------------------------------------------ */
+
+function PortfolioRiskPanel({ risk }: { risk: PortfolioRisk }) {
+  const exp = risk.factor_exposures;
+  return (
+    <div className="portfolio-risk">
+      <h2 className="analysis-result__title">
+        Portfolio Risk Model ({risk.num_stocks} stocks)
+      </h2>
+      <div className="portfolio-risk__grid">
+        <div className="portfolio-risk__exposures">
+          <h4>Factor Exposures</h4>
+          <div className="portfolio-risk__bars">
+            {(["value", "quality", "momentum", "growth", "risk"] as const).map((f) => (
+              <div key={f} className="portfolio-risk__bar-row">
+                <span className="portfolio-risk__bar-label">{f}</span>
+                <div className="quant-bar__track">
+                  <div
+                    className="quant-bar__fill"
+                    style={{
+                      width: `${exp[f]}%`,
+                      background: f === "risk"
+                        ? exp[f] >= 70 ? "#dc2626" : exp[f] <= 30 ? "#059669" : "#d97706"
+                        : exp[f] >= 70 ? "#059669" : exp[f] <= 30 ? "#dc2626" : "#d97706",
+                    }}
+                  />
+                </div>
+                <span className="portfolio-risk__bar-val">{exp[f]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="portfolio-risk__stats">
+          <h4>Portfolio Signals</h4>
+          <div className="portfolio-risk__stat">
+            <span>Avg Composite</span>
+            <strong>{risk.avg_composite}/100</strong>
+          </div>
+          <div className="portfolio-risk__stat">
+            <span>Diversification</span>
+            <strong>{risk.factor_diversification}</strong>
+          </div>
+          <div className="portfolio-risk__tilts">
+            {risk.factor_tilts.map((t, i) => (
+              <span key={i} className="portfolio-risk__tilt-tag">{t}</span>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Price & risk stats bar                                              */
+/* ------------------------------------------------------------------ */
+
+function PriceStatsBar({ stats }: { stats: PriceStats }) {
+  const fromHigh = stats.pct_from_52w_high;
+  const ddColor =
+    stats.max_drawdown_pct >= 30 ? "#dc2626" : stats.max_drawdown_pct >= 15 ? "#d97706" : "#059669";
+  const fromHighColor =
+    fromHigh <= -30 ? "#dc2626" : fromHigh <= -15 ? "#d97706" : "#059669";
+
+  return (
+    <div className="price-stats">
+      <span className="price-stats__label">
+        Price & Risk ({stats.period || "1Y"})
+      </span>
+      <div className="price-stats__grid">
+        <div className="price-stats__item">
+          <span className="price-stats__key">Price</span>
+          <span className="price-stats__val">${stats.current_price}</span>
+        </div>
+        <div className="price-stats__item">
+          <span className="price-stats__key">Return</span>
+          <span
+            className="price-stats__val"
+            style={{ color: stats.total_return_pct >= 0 ? "#059669" : "#dc2626" }}
+          >
+            {stats.total_return_pct > 0 ? "+" : ""}
+            {stats.total_return_pct}%
+          </span>
+        </div>
+        <div className="price-stats__item">
+          <span className="price-stats__key">Volatility</span>
+          <span className="price-stats__val">
+            {stats.annualized_volatility != null ? `${stats.annualized_volatility}%` : "—"}
+          </span>
+        </div>
+        <div className="price-stats__item">
+          <span className="price-stats__key">Max Drawdown</span>
+          <span className="price-stats__val" style={{ color: ddColor }}>
+            -{stats.max_drawdown_pct}%
+          </span>
+        </div>
+        <div className="price-stats__item">
+          <span className="price-stats__key">52W Range</span>
+          <span className="price-stats__val">
+            ${stats.low_52w} — ${stats.high_52w}
+          </span>
+        </div>
+        <div className="price-stats__item">
+          <span className="price-stats__key">From 52W High</span>
+          <span className="price-stats__val" style={{ color: fromHighColor }}>
+            {fromHigh}%
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
