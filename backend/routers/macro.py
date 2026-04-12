@@ -32,6 +32,7 @@ from services.capital_flow_service import get_capital_flows
 from services.cycle_service import get_cycle_analysis
 from services.quality_spread_service import get_quality_spread
 from services.net_liquidity_service import get_net_liquidity
+from services.recession_watch_service import get_recession_watch
 from services.quant_scoring_service import (
     get_scores_for_stocks,
     compute_portfolio_risk,
@@ -139,6 +140,11 @@ async def quality_spread():
 @router.get("/net-liquidity")
 async def net_liquidity():
     return await get_net_liquidity()
+
+
+@router.get("/recession-watch")
+async def recession_watch():
+    return await get_recession_watch()
 
 
 class AnalysisRequest(BaseModel):

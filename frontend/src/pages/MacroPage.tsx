@@ -3,7 +3,7 @@ import {
   useCape, useMarginDebt, useFedFunds, useCentralBanks, useCommodities,
   useM2, useDXY, useSentiment, useCreditHealth, useInflation, useLabor,
   useLeadingIndicators, useCorrelations, useCapitalFlows, useCycles,
-  useQualitySpread, useNetLiquidity,
+  useQualitySpread, useNetLiquidity, useRecessionWatch,
 } from "../api/macro";
 import BuffettCard from "../components/macro/BuffettCard";
 import CurrencyGrid from "../components/macro/CurrencyGrid";
@@ -25,6 +25,7 @@ import CapitalFlowPanel from "../components/macro/CapitalFlowPanel";
 import CyclePanel from "../components/macro/CyclePanel";
 import QualitySpreadCard from "../components/macro/QualitySpreadCard";
 import NetLiquidityCard from "../components/macro/NetLiquidityCard";
+import RecessionWatchCard from "../components/macro/RecessionWatchCard";
 import SectionHeader from "../components/shared/SectionHeader";
 import LoadingSpinner from "../components/shared/LoadingSpinner";
 import ErrorBanner from "../components/shared/ErrorBanner";
@@ -50,6 +51,7 @@ export default function MacroPage() {
   const cycles = useCycles();
   const qualitySpread = useQualitySpread();
   const netLiquidity = useNetLiquidity();
+  const recessionWatch = useRecessionWatch();
   const currencies = useCurrencies();
 
   return (
@@ -67,6 +69,17 @@ export default function MacroPage() {
         {regime.isLoading && <LoadingSpinner />}
         {regime.error && <ErrorBanner message="Failed to load regime data." />}
         {regime.data && <RegimePanel data={regime.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Recession Watch</h3>
+        <p className="page__section-subtitle">
+          Sahm Rule, yield curve, bank lending, delinquencies, profit margins, term premium, and inflation expectations.
+          The indicators that actually predict recessions.
+        </p>
+        {recessionWatch.isLoading && <LoadingSpinner />}
+        {recessionWatch.error && <ErrorBanner message="Failed to load recession watch data." />}
+        {recessionWatch.data && <RecessionWatchCard data={recessionWatch.data} />}
       </section>
 
       <section className="page__section">

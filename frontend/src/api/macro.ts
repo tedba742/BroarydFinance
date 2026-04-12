@@ -494,6 +494,56 @@ export function useNetLiquidity() {
   });
 }
 
+// Recession Watch
+export interface RecessionIndicator {
+  name: string;
+  value?: number | null;
+  date?: string | null;
+  signal: string;
+  description: string;
+  threshold?: number;
+  change_1m?: number | null;
+  change_3m?: number | null;
+  change_1y?: number | null;
+  change_6m_pct?: number | null;
+  yoy_pct?: number | null;
+  ci_tightening?: number | null;
+  cc_tightening?: number | null;
+  cc_delinquency?: number | null;
+  mtg_delinquency?: number | null;
+  history?: { date: string; value: number }[];
+  ci_history?: { date: string; value: number }[];
+  cc_history?: { date: string; value: number }[];
+  mtg_history?: { date: string; value: number }[];
+}
+
+export interface RecessionWatchData {
+  signal: string;
+  description: string;
+  score: number;
+  indicators: {
+    sahm: RecessionIndicator;
+    yield_curve_10y3m: RecessionIndicator;
+    bank_lending: RecessionIndicator;
+    delinquencies: RecessionIndicator;
+    profit_margins: RecessionIndicator;
+    forward_inflation: RecessionIndicator;
+    term_premium: RecessionIndicator;
+    lei: RecessionIndicator;
+    temp_employment: RecessionIndicator;
+    quit_rate: RecessionIndicator;
+    continuing_claims: RecessionIndicator;
+    inventory_sales: RecessionIndicator;
+  };
+}
+
+export function useRecessionWatch() {
+  return useQuery<RecessionWatchData>({
+    queryKey: ["recession-watch"],
+    queryFn: () => apiFetch<RecessionWatchData>("/api/recession-watch"),
+  });
+}
+
 // AI Analysis — Macro
 export interface MacroAnalysisData {
   analysis: string | null;

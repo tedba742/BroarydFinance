@@ -7,6 +7,7 @@ Architecture:
 
 Requires: Ollama running at localhost:11434 with a model pulled.
 """
+import asyncio
 import json
 import logging
 import re
@@ -44,6 +45,7 @@ from services.leading_indicators_service import get_leading_indicators
 from services.correlation_service import get_correlation_matrix
 from services.capital_flow_service import get_capital_flows
 from services.cycle_service import get_cycle_analysis
+from services.recession_watch_service import get_recession_watch
 from services.edgar_service import get_company_filings
 from services.price_history_service import get_price_history, resolve_ticker
 
@@ -103,26 +105,18 @@ async def _ollama_call(prompt: str, *, num_predict: int = 4096, temperature: flo
 
 async def _gather_macro_snapshot() -> str:
     try:
-        regime = await get_regime()
-        cape = await get_cape()
-        buffett = await get_buffett_indicator()
-        fed = await get_fed_funds()
-        cb = await get_central_banks()
-        md = await get_margin_debt()
-        m2 = await get_m2()
-        dxy = await get_dxy()
-        sent = await get_sentiment()
-        credit = await get_credit_health()
-        comm = await get_commodities()
-        fx = await get_all_currencies()
-        infl = await get_inflation()
-        labor = await get_labor()
-        bonds = await get_all_bonds()
-        erp_result = await calculate_all_erp()
-        leading = await get_leading_indicators()
-        corr = await get_correlation_matrix()
-        flows = await get_capital_flows()
-        cycles = await get_cycle_analysis()
+        (
+            regime, cape, buffett, fed, cb, md, m2, dxy,
+            sent, credit, comm, fx, infl, labor, bonds,
+            erp_result, leading, corr, flows, cycles, recession,
+        ) = await asyncio.gather(
+            get_regime(), get_cape(), get_buffett_indicator(), get_fed_funds(),
+            get_central_banks(), get_margin_debt(), get_m2(), get_dxy(),
+            get_sentiment(), get_credit_health(), get_commodities(), get_all_currencies(),
+            get_inflation(), get_labor(), get_all_bonds(), calculate_all_erp(),
+            get_leading_indicators(), get_correlation_matrix(), get_capital_flows(),
+            get_cycle_analysis(), get_recession_watch(),
+        )
     except Exception as e:
         logger.error("Failed to gather macro data: %s", e)
         return "Error gathering macro data."
@@ -294,6 +288,35 @@ async def _gather_macro_snapshot() -> str:
             f"Durable Goods Orders: ${dg.get('value')}B (YoY: {dg.get('yoy_pct')}%, MoM: {dg.get('mom_pct')}%)",
             f"Chicago Fed NFCI: {fc.get('value')} ({fc.get('signal')})",
             f"Retail Sales: ${rs.get('value')}B (YoY: {rs.get('yoy_pct')}%, MoM: {rs.get('mom_pct')}%)",
+        ])
+
+    # Recession Watch
+    if not recession.get("error"):
+        ri = recession.get("indicators", {})
+        sahm = ri.get("sahm", {})
+        curve = ri.get("yield_curve_10y3m", {})
+        lending = ri.get("bank_lending", {})
+        delinq = ri.get("delinquencies", {})
+        margins = ri.get("profit_margins", {})
+        fwd_infl = ri.get("forward_inflation", {})
+        tp = ri.get("term_premium", {})
+        lines.extend([
+            "",
+            "## Recession Watch",
+            f"Aggregate Score: {recession.get('score')}/10 ({recession.get('signal')})",
+            f"  {recession.get('description')}",
+            f"Sahm Rule: {sahm.get('value')} ({sahm.get('signal')}) — trigger at ≥0.50",
+            f"10Y-3M Spread: {curve.get('value')}% ({curve.get('signal')}, 1M: {curve.get('change_1m')}, 3M: {curve.get('change_3m')})",
+            f"Bank Lending: C&I tightening {lending.get('ci_tightening')}%, CC tightening {lending.get('cc_tightening')}% ({lending.get('signal')})",
+            f"Delinquencies: CC {delinq.get('cc_delinquency')}%, Mortgage {delinq.get('mtg_delinquency')}% ({delinq.get('signal')})",
+            f"Corporate Profits/GDP: {margins.get('value')}% ({margins.get('signal')})",
+            f"5Y5Y Forward Inflation: {fwd_infl.get('value')}% ({fwd_infl.get('signal')})",
+            f"ACM Term Premium 10Y: {tp.get('value')}% ({tp.get('signal')}, 1M: {tp.get('change_1m')}, 3M: {tp.get('change_3m')})",
+            f"Conference Board LEI: {ri.get('lei', {}).get('value')} ({ri.get('lei', {}).get('signal')}, 6M: {ri.get('lei', {}).get('change_6m_pct')}%)",
+            f"Temp Employment: {ri.get('temp_employment', {}).get('value')}K ({ri.get('temp_employment', {}).get('signal')}, YoY: {ri.get('temp_employment', {}).get('yoy_pct')}%)",
+            f"JOLTS Quit Rate: {ri.get('quit_rate', {}).get('value')}% ({ri.get('quit_rate', {}).get('signal')})",
+            f"Continuing Claims: {ri.get('continuing_claims', {}).get('value')} ({ri.get('continuing_claims', {}).get('signal')}, YoY: {ri.get('continuing_claims', {}).get('yoy_pct')}%)",
+            f"Inventory/Sales Ratio: {ri.get('inventory_sales', {}).get('value')} ({ri.get('inventory_sales', {}).get('signal')})",
         ])
 
     # Cross-asset correlations (15-asset universe)
