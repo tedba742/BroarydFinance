@@ -3,6 +3,7 @@ import {
   useCape, useMarginDebt, useFedFunds, useCentralBanks, useCommodities,
   useM2, useDXY, useSentiment, useCreditHealth, useInflation, useLabor,
   useLeadingIndicators, useCorrelations, useCapitalFlows, useCycles,
+  useQualitySpread, useNetLiquidity,
 } from "../api/macro";
 import BuffettCard from "../components/macro/BuffettCard";
 import CurrencyGrid from "../components/macro/CurrencyGrid";
@@ -22,6 +23,8 @@ import LeadingIndicatorsCard from "../components/macro/LeadingIndicatorsCard";
 import CorrelationMatrix from "../components/macro/CorrelationMatrix";
 import CapitalFlowPanel from "../components/macro/CapitalFlowPanel";
 import CyclePanel from "../components/macro/CyclePanel";
+import QualitySpreadCard from "../components/macro/QualitySpreadCard";
+import NetLiquidityCard from "../components/macro/NetLiquidityCard";
 import SectionHeader from "../components/shared/SectionHeader";
 import LoadingSpinner from "../components/shared/LoadingSpinner";
 import ErrorBanner from "../components/shared/ErrorBanner";
@@ -45,6 +48,8 @@ export default function MacroPage() {
   const correlations = useCorrelations();
   const capitalFlows = useCapitalFlows();
   const cycles = useCycles();
+  const qualitySpread = useQualitySpread();
+  const netLiquidity = useNetLiquidity();
   const currencies = useCurrencies();
 
   return (
@@ -112,6 +117,16 @@ export default function MacroPage() {
         {m2.isLoading && <LoadingSpinner />}
         {m2.error && <ErrorBanner message="Failed to load M2 data." />}
         {m2.data && <M2Card data={m2.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Net Liquidity</h3>
+        <p className="page__section-subtitle">
+          Druckenmiller's key metric: Fed Balance Sheet minus TGA minus Reverse Repo. This is the actual liquidity driving asset prices.
+        </p>
+        {netLiquidity.isLoading && <LoadingSpinner />}
+        {netLiquidity.error && <ErrorBanner message="Failed to load net liquidity data." />}
+        {netLiquidity.data && <NetLiquidityCard data={netLiquidity.data} />}
       </section>
 
       <section className="page__section">
@@ -212,6 +227,16 @@ export default function MacroPage() {
         {creditHealth.isLoading && <LoadingSpinner />}
         {creditHealth.error && <ErrorBanner message="Failed to load credit health data." />}
         {creditHealth.data && <CreditHealthCard data={creditHealth.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Quality Spread</h3>
+        <p className="page__section-subtitle">
+          Munger: "Invert, always invert." When BAA-AAA narrows, investors are complacent — buying junk at thin premiums. When it widens, fear is real.
+        </p>
+        {qualitySpread.isLoading && <LoadingSpinner />}
+        {qualitySpread.error && <ErrorBanner message="Failed to load quality spread data." />}
+        {qualitySpread.data && <QualitySpreadCard data={qualitySpread.data} />}
       </section>
 
       <section className="page__section">

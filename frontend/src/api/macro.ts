@@ -448,6 +448,52 @@ export function useCycles() {
   });
 }
 
+// Munger Quality Spread (BAA-AAA)
+export interface QualitySpreadData {
+  spread: number | null;
+  baa_yield: number | null;
+  aaa_yield: number | null;
+  signal: string;
+  description: string;
+  change_1m: number | null;
+  change_3m: number | null;
+  change_1y: number | null;
+  mean_10y: number | null;
+  percentile: number | null;
+  history: { date: string; value: number }[];
+}
+
+export function useQualitySpread() {
+  return useQuery<QualitySpreadData>({
+    queryKey: ["quality-spread"],
+    queryFn: () => apiFetch<QualitySpreadData>("/api/quality-spread"),
+  });
+}
+
+// Druckenmiller Net Liquidity (Fed BS - TGA - RRP)
+export interface NetLiquidityData {
+  net_liquidity_t: number | null;
+  fed_bs_t: number | null;
+  tga_t: number | null;
+  rrp_t: number | null;
+  signal: string;
+  description: string;
+  change_1m_t: number | null;
+  change_3m_t: number | null;
+  change_1y_t: number | null;
+  peak_t: number | null;
+  peak_date: string | null;
+  from_peak_pct: number | null;
+  history: { date: string; value: number }[];
+}
+
+export function useNetLiquidity() {
+  return useQuery<NetLiquidityData>({
+    queryKey: ["net-liquidity"],
+    queryFn: () => apiFetch<NetLiquidityData>("/api/net-liquidity"),
+  });
+}
+
 // AI Analysis — Macro
 export interface MacroAnalysisData {
   analysis: string | null;
@@ -510,6 +556,7 @@ export interface StockAnalysisResult {
   bear_case?: string;
   key_risks?: string[];
   valuation_summary?: string;
+  economic_profit?: string;
   alternative_data_insights?: string;
   management_tone?: string;
   insider_activity?: string;
@@ -522,9 +569,52 @@ export interface StockAnalysisResult {
   verdict_reasoning?: string;
   quant_scores?: QuantScores;
   price_stats?: PriceStats;
+  edgar_filings?: EdgarFilingsAttached;
   sources?: string[];
   raw_analysis?: string;
   parse_error?: boolean;
+}
+
+// EDGAR filing analysis
+export interface EdgarFilingSummary {
+  form: string;
+  date: string;
+  url: string;
+  summary: string;
+  text_length: number;
+}
+
+export interface EdgarAnalysisData {
+  company: string;
+  cik: string | null;
+  filing_count: { "10-K": number; "10-Q": number };
+  filings: EdgarFilingSummary[];
+  trend_analysis: string;
+  error: string | null;
+}
+
+export interface EdgarFilingsAttached {
+  filing_count: { "10-K": number; "10-Q": number };
+  filings: { form: string; date: string; url: string }[];
+  trend_analysis: string;
+}
+
+// Saved EDGAR analyses
+export interface SavedEdgarEntry {
+  company: string;
+  saved_at: string;
+  filing_count: { "10-K": number; "10-Q": number };
+  has_trend: boolean;
+  num_filings: number;
+}
+
+export interface MacroAlignedData {
+  analysis: string | null;
+  companies_used: string[];
+  macro_regime?: string | null;
+  error: string | null;
+  model?: string;
+  date?: string;
 }
 
 export interface StockAnalysisData {

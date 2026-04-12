@@ -21,16 +21,24 @@ _file_mtime: float = 0.0
 _COL_MAP = {
     "Bolagsnamn": "name",
     "Aktiekurs - Senaste": "price",
-    "Börsvärde - Senaste": "market_cap",
-    "Kursutveck. - Utveck.  3m": "price_change_3m",
-    "Kursutveck. - Utveck.  1år": "price_change_1y",
-    "Direktav. - Senaste": "dividend_yield",
+    "Medelvärde - MA 200d": "ma_200d",
+    "ROIC - Senaste": "roic",
+    "ROIC - Snitt 5år": "roic_5y_avg",
     "P/E - Senaste": "pe_ratio",
     "P/E - Snitt 3år": "pe_3y_avg",
-    "Vinsttillväxt - År. tillv. 1år": "earnings_growth_1y",
+    "EK Tillväxt - År. tillv. 3år": "equity_growth_3y",
+    "ROE - Senaste": "roe",
+    "EBIT Tillväxt - Y-Y Tillväxt": "ebit_growth_yoy",
+    "ROC - Snitt 3år": "roc_3y_avg",
+    "EK Tillväxt - År. tillv. 1år": "equity_growth_1y",
+    "Kassa - Per Aktie": "cash_per_share",
+    "FCF / Aktie - År. tillv. 1år": "fcf_per_share_growth_1y",
+    "N.skuld/Ebitda - Senaste": "net_debt_ebitda",
+    "Direktav. - Senaste": "dividend_yield",
+    "Vinsttillväxt - År. tillv. 3år": "earnings_growth_3y",
+    "Antal Aktier - År. tillv. 3år": "share_change_3y",
     "PEG - Senaste": "peg_ratio",
     "Vinstmarg - Senaste": "profit_margin",
-    "Antal Aktier - År. tillv. 3år": "share_change_3y",
 }
 
 
@@ -89,12 +97,6 @@ def _reload_if_needed() -> None:
                         continue
                     raw = row.get(csv_col, "")
                     parsed[key] = _parse_number(raw)
-
-                # Convert market cap from MSEK to billions
-                if parsed.get("market_cap") is not None:
-                    parsed["market_cap_bn"] = round(parsed["market_cap"] / 1000, 1)
-                else:
-                    parsed["market_cap_bn"] = None
 
                 new_data.append(parsed)
 

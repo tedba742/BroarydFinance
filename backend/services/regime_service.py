@@ -10,7 +10,6 @@ import httpx
 from cachetools import TTLCache
 
 from config import settings
-from services.riksbank_service import get_current_yield
 from services.yahoo_limiter import HEADERS as YAHOO_HEADERS
 
 _vix_cache: TTLCache = TTLCache(maxsize=4, ttl=settings.cache_ttl_quotes)
@@ -71,11 +70,7 @@ async def get_regime() -> dict:
     vix_data = await _fetch_vix()
     hy_spread = await _fetch_hy_spread()
 
-    # Get US 2Y and 10Y yields for spread calculation
-    us_2y = await get_current_yield("US_10Y")  # We don't have 2Y from Riksbank
-    us_10y = await get_current_yield("US_10Y")
-
-    # Use Treasury 2Y if available
+    # Get US 2Y and 10Y yields from Treasury CSV API
     from services.fred_service import get_current_yield as treasury_yield
     treasury_2y = await treasury_yield("US_2Y")
     treasury_10y = await treasury_yield("US_10Y")

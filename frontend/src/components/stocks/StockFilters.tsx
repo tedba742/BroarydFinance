@@ -52,12 +52,24 @@ export default function StockFilters({ filters, onChange, total }: Props) {
           <input type="number" step="1" value={filters.margin_min ?? ""} onChange={(e) => set("margin_min", e.target.value)} />
         </label>
         <label>
-          <span>Mkt Cap min (B)</span>
-          <input type="number" step="1" value={filters.market_cap_min ?? ""} onChange={(e) => set("market_cap_min", e.target.value)} />
+          <span>ROIC min %</span>
+          <input type="number" step="1" value={filters.roic_min ?? ""} onChange={(e) => set("roic_min", e.target.value)} />
+        </label>
+        <label>
+          <span>ROE min %</span>
+          <input type="number" step="1" value={filters.roe_min ?? ""} onChange={(e) => set("roe_min", e.target.value)} />
+        </label>
+        <label>
+          <span>ND/EBITDA max</span>
+          <input type="number" step="0.5" value={filters.net_debt_ebitda_max ?? ""} onChange={(e) => set("net_debt_ebitda_max", e.target.value)} />
         </label>
         <label>
           <span>Shares 3Y max %</span>
           <input type="number" step="1" value={filters.share_change_max ?? ""} onChange={(e) => set("share_change_max", e.target.value)} />
+        </label>
+        <label>
+          <span>EP 5Y spread min (pp)</span>
+          <input type="number" step="1" value={filters.ep_spread_min ?? ""} onChange={(e) => set("ep_spread_min", e.target.value)} />
         </label>
       </div>
       <div className="stock-filters__toggles">
@@ -68,6 +80,28 @@ export default function StockFilters({ filters, onChange, total }: Props) {
             onChange={(e) => onChange({ ...filters, pe_below_3y_avg: e.target.checked || undefined, page: 1 })}
           />
           <span>P/E below 3Y avg</span>
+        </label>
+        <label className="stock-filters__checkbox">
+          <input
+            type="checkbox"
+            checked={filters.value_creators_only ?? false}
+            onChange={(e) => onChange({ ...filters, value_creators_only: e.target.checked || undefined, page: 1 })}
+          />
+          <span>Value creators only (ROIC &gt; WACC)</span>
+        </label>
+        <label className="stock-filters__checkbox">
+          <span>Quadrant</span>
+          <select
+            value={filters.ep_quadrant ?? ""}
+            onChange={(e) => onChange({ ...filters, ep_quadrant: e.target.value || undefined, page: 1 })}
+          >
+            <option value="">Any</option>
+            <option value="compounder">Compounder</option>
+            <option value="cash_cow">Cash Cow</option>
+            <option value="neutral">Neutral</option>
+            <option value="value_destroyer">Value Destroyer</option>
+            <option value="dead_money">Dead Money</option>
+          </select>
         </label>
       </div>
       <div className="stock-filters__info">

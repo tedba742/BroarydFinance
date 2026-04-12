@@ -11,7 +11,7 @@ import "./Page.css";
 export default function StockPage() {
   const navigate = useNavigate();
   const [filters, setFilters] = useState<Filters>({
-    sort_by: "market_cap_bn",
+    sort_by: "ep_spread_5y",
     sort_dir: "desc",
     page: 1,
     per_page: 50,
@@ -80,7 +80,7 @@ export default function StockPage() {
           <>
             <StockTable
               stocks={data.stocks}
-              sortBy={filters.sort_by ?? "market_cap_bn"}
+              sortBy={filters.sort_by ?? "ep_spread_5y"}
               sortDir={filters.sort_dir ?? "desc"}
               onSort={handleSort}
               selectedIds={selectedIds}

@@ -282,7 +282,7 @@ async def _ddg_search(query: str, max_results: int = 4) -> list[dict]:
         return []
 
 
-async def _fetch_page_text(url: str, max_chars: int = 8000) -> str:
+async def _fetch_page_text(url: str, max_chars: int = 12000) -> str:
     """Fetch a web page and return stripped text (truncated)."""
     try:
         async with httpx.AsyncClient(
@@ -338,27 +338,28 @@ async def _search_and_fetch(queries: list[str], max_pages: int = 4) -> tuple[lis
 async def _ollama_extract(prompt: str, page_texts: list[str]) -> str:
     """Use Ollama to extract information from web pages given a focused prompt."""
     combined = "\n\n---\n\n".join(page_texts)
-    combined = combined[:12000]
+    combined = combined[:18000]
 
     full_prompt = f"""{prompt}
 
 If the text does not contain relevant information, say "No data found."
 Only state facts from the text — do not speculate or invent data.
+Extract ALL specific numbers, names, dates, and data points. Be comprehensive.
 
 Web page content:
 
 {combined}"""
 
     try:
-        async with httpx.AsyncClient(timeout=60.0) as c:
+        async with httpx.AsyncClient(timeout=90.0) as c:
             r = await c.post(OLLAMA_URL, json={
                 "model": settings.ollama_model,
                 "prompt": full_prompt,
                 "stream": False,
                 "options": {
                     "temperature": 0.1,
-                    "num_predict": 1024,
-                    "num_ctx": 16384,
+                    "num_predict": 1536,
+                    "num_ctx": 32768,
                 },
             })
             if r.status_code != 200:

@@ -35,6 +35,10 @@ from services.bond_aggregator import get_all_bonds
 from services.erp_calculator import calculate_all_erp
 from services.web_research_service import research_companies
 from services.borsdata_service import get_all_companies
+from services.economic_profit_service import (
+    compute_metrics as _ep_metrics,
+    get_universe_ep_stats,
+)
 from services.quant_scoring_service import get_scores_for_stocks, compute_portfolio_risk
 from services.leading_indicators_service import get_leading_indicators
 from services.correlation_service import get_correlation_matrix
@@ -65,7 +69,7 @@ def _load_investment_principles() -> str:
 # ---------------------------------------------------------------------------
 
 async def _ollama_call(prompt: str, *, num_predict: int = 4096, temperature: float = 0.3,
-                       timeout: float = 180.0) -> str:
+                       timeout: float = 180.0, num_ctx: int = 32768) -> str:
     try:
         async with httpx.AsyncClient(timeout=timeout) as c:
             r = await c.post(OLLAMA_URL, json={
@@ -75,7 +79,7 @@ async def _ollama_call(prompt: str, *, num_predict: int = 4096, temperature: flo
                 "options": {
                     "temperature": temperature,
                     "num_predict": num_predict,
-                    "num_ctx": 16384,
+                    "num_ctx": num_ctx,
                 },
             })
             if r.status_code != 200:
@@ -85,8 +89,11 @@ async def _ollama_call(prompt: str, *, num_predict: int = 4096, temperature: flo
     except httpx.ConnectError:
         logger.error("Could not connect to Ollama at localhost:11434")
         return ""
+    except httpx.ReadTimeout:
+        logger.error("Ollama timed out after %.0fs (prompt too large or model too slow)", timeout)
+        return ""
     except Exception as e:
-        logger.error("Ollama call failed: %s", e)
+        logger.error("Ollama call failed: %s: %s", type(e).__name__, e)
         return ""
 
 
@@ -342,7 +349,7 @@ async def _gather_macro_snapshot() -> str:
         lines.extend([
             "",
             "## Capital Flow Regime (Armstrong-inspired)",
-            f"Primary Regime: {fr.get('regime', '?')} — {fr.get('description', '')}",
+            f"Primary Regime (1M): {fr.get('regime', '?')} — {fr.get('description', '')}",
         ])
         for label in ["1W", "1M", "3M"]:
             r = flows.get("regimes", {}).get(label, {})
@@ -355,12 +362,47 @@ async def _gather_macro_snapshot() -> str:
                     parts.append(f"{cls}: {val:+.1f}%")
             lines.append(f"  {label}: {r.get('regime', '?')} | {' | '.join(parts)}")
 
-        regions = flows.get("regions_1m", [])
-        if regions:
-            lines.append("  Regional rotation (1M):")
-            for reg in regions:
-                lines.append(f"    {reg['region']}: {reg['performance']:+.1f}% "
-                             f"(vs global: {reg['vs_global']:+.1f}%, {reg['direction']})")
+        # Regime trend analysis (is the regime accelerating or reversing?)
+        r_1w = flows.get("regimes", {}).get("1W", {}).get("regime", "")
+        r_1m = flows.get("regimes", {}).get("1M", {}).get("regime", "")
+        r_3m = flows.get("regimes", {}).get("3M", {}).get("regime", "")
+        if r_1w == r_1m == r_3m:
+            lines.append(f"  Trend: PERSISTENT — same regime ({r_1m}) across all timeframes")
+        elif r_1w != r_1m:
+            lines.append(f"  Trend: SHIFTING — 1W regime ({r_1w}) differs from 1M ({r_1m}) — possible regime change")
+        else:
+            lines.append(f"  Trend: ESTABLISHED — 1W/1M aligned ({r_1m}), 3M was {r_3m}")
+
+        regions_1m = flows.get("regions_1m", [])
+        regions_3m = flows.get("regions_3m", [])
+        if regions_1m:
+            lines.append("  Regional capital rotation (1M vs 3M):")
+            for reg_1m in regions_1m:
+                reg_3m_match = next((r for r in regions_3m if r["region"] == reg_1m["region"]), None)
+                perf_3m = f", 3M: {reg_3m_match['performance']:+.1f}%" if reg_3m_match else ""
+                lines.append(f"    {reg_1m['region']}: 1M: {reg_1m['performance']:+.1f}% "
+                             f"(vs global: {reg_1m['vs_global']:+.1f}%, {reg_1m['direction']}{perf_3m})")
+
+        # Commodity breakdown
+        commod = flows.get("commodity_breakdown", [])
+        if commod:
+            lines.append("  Commodity breakdown (1M):")
+            for c in commod:
+                lines.append(f"    {c['sub_class']}: {c['performance']:+.1f}% ({c['direction']})")
+
+        # Weekly flow trend (last 4 weeks summary)
+        weekly = flows.get("weekly_flows", [])
+        if len(weekly) >= 4:
+            recent = weekly[-4:]
+            lines.append("  Weekly flow trend (last 4 weeks):")
+            for w in recent:
+                week_label = "This week" if w.get("week") == 0 else f"W{w['week']}"
+                parts = []
+                for cls in ["equities", "bonds", "commodities", "usd"]:
+                    val = w.get(cls)
+                    if val is not None:
+                        parts.append(f"{cls.title()}: {val:+.1f}%")
+                lines.append(f"    {week_label}: {' | '.join(parts)}")
 
     # Cycle analysis
     if not cycles.get("error"):
@@ -382,23 +424,50 @@ async def _gather_macro_snapshot() -> str:
         seen: dict[str, dict] = {}
         for c in companies:
             name = c.get("name", "")
-            cap = c.get("market_cap_bn") or 0
-            if name not in seen or cap > (seen[name].get("market_cap_bn") or 0):
+            if name and name not in seen:
                 seen[name] = c
         unique = list(seen.values())
-        by_cap = sorted(unique, key=lambda c: c.get("market_cap_bn") or 0, reverse=True)
-        top = by_cap[:30]
-        large = [c for c in unique if (c.get("market_cap_bn") or 0) >= 1]
-        with_pe = [c for c in large if c.get("pe_ratio") is not None and 0 < c["pe_ratio"] < 200]
+
+        # Enrich with EP metrics so we can show Mauboussin signals
+        for c in unique:
+            m = _ep_metrics(c)
+            c["_ep_spread_5y"] = m.ep_spread_5y
+            c["_ep_spread_current"] = m.ep_spread_current
+            c["_ep_quadrant"] = m.quadrant
+            c["_ep_sustainability"] = m.ep_sustainability
+
+        quality = [
+            c for c in unique
+            if c.get("pe_ratio") is not None and c.get("roic") is not None
+        ]
+        # Sort the leaderboard by through-cycle ROIC-WACC spread — this is
+        # the Mauboussin "value creators" list.
+        by_ep = sorted(
+            [c for c in quality if c.get("_ep_spread_5y") is not None],
+            key=lambda c: c["_ep_spread_5y"],
+            reverse=True,
+        )
+        top = by_ep[:30]
+        with_pe = [c for c in quality if 0 < (c.get("pe_ratio") or 0) < 200]
         avg_pe = round(sum(c["pe_ratio"] for c in with_pe) / len(with_pe), 1) if with_pe else None
-        with_div = [c for c in large if c.get("dividend_yield") is not None and c["dividend_yield"] > 0]
+        with_div = [c for c in quality if c.get("dividend_yield") is not None and c["dividend_yield"] > 0]
         avg_div = round(sum(c["dividend_yield"] for c in with_div) / len(with_div), 1) if with_div else None
-        with_3m = [c for c in large if c.get("price_change_3m") is not None]
-        avg_3m = round(sum(c["price_change_3m"] for c in with_3m) / len(with_3m), 1) if with_3m else None
-        with_1y = [c for c in large if c.get("price_change_1y") is not None]
-        avg_1y = round(sum(c["price_change_1y"] for c in with_1y) / len(with_1y), 1) if with_1y else None
-        positive_3m = len([c for c in with_3m if c["price_change_3m"] > 0])
-        breadth_3m = round(positive_3m / len(with_3m) * 100, 1) if with_3m else None
+        with_roic = [c for c in quality if c.get("roic") is not None]
+        avg_roic = round(sum(c["roic"] for c in with_roic) / len(with_roic), 1) if with_roic else None
+        with_roe = [c for c in quality if c.get("roe") is not None]
+        avg_roe = round(sum(c["roe"] for c in with_roe) / len(with_roe), 1) if with_roe else None
+        # Trend breadth: % of companies trading above their 200d MA
+        with_ma = [
+            c for c in quality
+            if c.get("price") is not None and c.get("ma_200d") is not None and c["ma_200d"] > 0
+        ]
+        above_ma = len([c for c in with_ma if c["price"] > c["ma_200d"]])
+        breadth_ma = round(above_ma / len(with_ma) * 100, 1) if with_ma else None
+
+        # Universe-level Mauboussin Economic Profit stats
+        ep_stats = get_universe_ep_stats()
+        wacc = ep_stats.get("wacc_used")
+        q = ep_stats.get("quadrants", {})
 
         lines.extend([
             "",
@@ -406,23 +475,31 @@ async def _gather_macro_snapshot() -> str:
             f"Total companies: {len(unique)}",
             f"Average P/E (excl. outliers): {avg_pe}x" if avg_pe else "",
             f"Average Dividend Yield: {avg_div}%" if avg_div else "",
-            f"Average 3M price change: {avg_3m}% | Average 1Y: {avg_1y}%",
-            f"Market breadth (% positive 3M): {breadth_3m}%",
+            f"Average ROIC: {avg_roic}% | Average ROE: {avg_roe}%",
+            f"Trend breadth (% above 200d MA): {breadth_ma}%",
             "",
-            "### Top 30 Companies by Market Cap",
+            "## Economic Profit (Mauboussin framework)",
+            f"WACC assumption (universal proxy): {wacc:.1f}%",
+            f"Median ROIC-WACC spread (current): {ep_stats.get('median_spread_current')} pp",
+            f"Median ROIC-WACC spread (5Y avg): {ep_stats.get('median_spread_5y')} pp",
+            f"% of universe creating economic value: {ep_stats.get('pct_value_creators')}%",
+            f"Quadrant distribution — Compounders: {q.get('compounder', 0)} | "
+            f"Cash Cows: {q.get('cash_cow', 0)} | Neutral: {q.get('neutral', 0)} | "
+            f"Value Destroyers: {q.get('value_destroyer', 0)} | Dead Money: {q.get('dead_money', 0)}",
+            "",
+            "### Top 30 Companies by 5Y ROIC-WACC Spread (Value Creators)",
         ])
         for c in top:
-            cap = c.get("market_cap_bn")
-            cap_str = f"${cap:.0f}B" if cap and cap < 1000 else f"${cap/1000:.1f}T" if cap else "?"
+            s5 = c.get("_ep_spread_5y")
+            s5_str = f"EP5Y:{s5:+.1f}pp" if s5 is not None else "EP5Y:—"
+            roic = c.get("roic")
+            roic_str = f"ROIC:{roic:.1f}%" if roic is not None else "ROIC:—"
+            quad = c.get("_ep_quadrant", "?")
             pe = c.get("pe_ratio")
             pe_str = f"P/E:{pe:.1f}x" if pe else "P/E:—"
-            div = c.get("dividend_yield")
-            div_str = f"Div:{div:.1f}%" if div else "Div:—"
-            chg3m = c.get("price_change_3m")
-            chg3m_str = f"3M:{chg3m:+.1f}%" if chg3m is not None else "3M:—"
-            chg1y = c.get("price_change_1y")
-            chg1y_str = f"1Y:{chg1y:+.1f}%" if chg1y is not None else "1Y:—"
-            lines.append(f"  {c.get('name', '?')} | {cap_str} | {pe_str} | {div_str} | {chg3m_str} | {chg1y_str}")
+            nd = c.get("net_debt_ebitda")
+            nd_str = f"ND/EBITDA:{nd:+.1f}" if nd is not None else "ND/EBITDA:—"
+            lines.append(f"  {c.get('name', '?')} | {s5_str} | {roic_str} | [{quad}] | {pe_str} | {nd_str}")
 
     return "\n".join(lines)
 
@@ -442,10 +519,10 @@ async def _compress_research(company_name: str, lenses: list[dict]) -> str:
     if not parts:
         return "No web research data available."
 
-    raw = "\n\n".join(parts)[:12000]
+    raw = "\n\n".join(parts)[:20000]
 
     prompt = f"""You are a research analyst. Compress the following raw research on {company_name} \
-into a single investment brief of 400-600 words. Rules:
+into a comprehensive investment brief. Rules:
 
 1. KEEP every specific number: revenue figures, EPS, margins, growth rates, price targets, dates
 2. KEEP every named person (CEO names, insider names, analyst firms)
@@ -455,7 +532,9 @@ into a single investment brief of 400-600 words. Rules:
 6. KEEP social sentiment direction but note it is LOW WEIGHT
 7. DROP generic statements, filler, repeated information
 8. FLAG contradictions between sources (e.g. bullish analyst targets but insider selling)
-9. Organize into: Key Financials | Management & Guidance | News & Catalysts | Insider/Analyst | Competitive Position | Alternative Signals | Risks
+9. Organize into sections: Key Financials | Management & Guidance | News & Catalysts | Insider/Analyst | Competitive Position | Alternative Signals | Risks
+
+Be comprehensive — do not leave out data points. Every number, name, and date matters.
 
 Raw research data:
 
@@ -463,8 +542,401 @@ Raw research data:
 
 Compressed investment brief for {company_name}:"""
 
-    result = await _ollama_call(prompt, num_predict=1024, temperature=0.1, timeout=60.0)
+    result = await _ollama_call(
+        prompt, num_predict=2048, temperature=0.1, timeout=90.0, num_ctx=32768,
+    )
     return result or "Research compression failed."
+
+
+# ---------------------------------------------------------------------------
+# EDGAR filing summarization
+# ---------------------------------------------------------------------------
+
+async def _extract_edgar_filing(company_name: str, form: str, date_filed: str,
+                                 key_sections: str) -> str:
+    """Extract structured financial data from a single SEC filing via Ollama.
+
+    Uses JSON extraction to preserve hard numbers with minimal token waste.
+    Returns a structured text block with all key financial data.
+    """
+    if not key_sections or key_sections == "Could not extract text from filing.":
+        return ""
+
+    # Feed as much filing text as the context window allows
+    text = key_sections[:28000]
+
+    prompt = f"""You are a SEC filing data extractor. Extract ALL financial data from this {form} \
+filing by {company_name} (filed {date_filed}).
+
+YOUR OUTPUT MUST follow this exact format. Fill in every field. Write "N/A" only if truly not present.
+
+HEADLINE NUMBERS:
+- Revenue: [total revenue for the period, with YoY comparison]
+- Net Income: [net income figure, with YoY comparison]
+- EPS (diluted): [earnings per share]
+- Gross Margin: [percentage]
+- Operating Margin: [percentage]
+- Net Margin: [percentage]
+- Free Cash Flow: [FCF figure]
+- Cash & Equivalents: [total cash position]
+- Total Debt: [total debt]
+- Shares Outstanding: [share count, note any buyback]
+
+SEGMENT BREAKDOWN:
+[List each business segment with its revenue and growth rate]
+
+GUIDANCE & OUTLOOK:
+[Any forward-looking statements, revenue guidance ranges, EPS guidance, management commentary on future]
+
+MATERIAL EVENTS:
+[Acquisitions, divestitures, restructuring charges, impairments, legal settlements, new products]
+
+RISK CHANGES:
+[New risk factors or changes from prior filings — supply chain, regulatory, competitive, macro]
+
+KEY MANAGEMENT QUOTES:
+[Direct quotes from MD&A that reveal strategy or concerns — be specific]
+
+--- {form} FILING TEXT (filed {date_filed}) ---
+
+{text}
+
+--- END FILING TEXT ---
+
+Extract all data now:"""
+
+    result = await _ollama_call(
+        prompt, num_predict=2048, temperature=0.1, timeout=120.0, num_ctx=32768,
+    )
+    return result or ""
+
+
+async def _synthesize_edgar_filings(company_name: str, filing_summaries: list[dict]) -> str:
+    """Synthesize multiple filing extractions into a comprehensive quarterly trend analysis.
+
+    Takes structured filing extractions and builds a data-dense trend analysis
+    showing quarter-by-quarter progression of all key metrics.
+    """
+    if not filing_summaries:
+        return ""
+
+    parts = []
+    for fs in filing_summaries:
+        if fs.get("summary"):
+            parts.append(f"=== {fs['form']} filed {fs['date']} ===\n{fs['summary']}")
+
+    if not parts:
+        return ""
+
+    combined = "\n\n".join(parts)[:24000]
+
+    prompt = f"""You are a senior equity analyst building a quarterly trend report for {company_name}. \
+Below are structured data extractions from their recent SEC filings (annual + quarterly reports, \
+in chronological order).
+
+YOUR TASK: Build a data-dense trend analysis. This will be used for investment decisions.
+
+REQUIRED OUTPUT FORMAT:
+
+## FINANCIAL TRAJECTORY
+Build a quarter-by-quarter table or progression for:
+- Revenue: [Q1 → Q2 → Q3 → Q4 with exact numbers and YoY growth rates]
+- EPS: [same quarterly progression]
+- Margins: [gross, operating, net — track expansion/compression]
+- Free Cash Flow: [quarterly or annual trend]
+
+## GUIDANCE EVOLUTION
+How has management's forward guidance changed across filings? Raised, maintained, or cut?
+Quote specific guidance ranges from each filing period.
+
+## BALANCE SHEET TRAJECTORY
+- Cash position trend (growing/shrinking)
+- Debt trajectory (deleveraging or loading up)
+- Share count changes (buybacks?)
+
+## EMERGING RISKS
+What risks are NEW or WORSENING across filings? What risks have been resolved?
+
+## BUSINESS INFLECTION POINTS
+What materially changed between quarters? One-time items? New segments? Strategy shifts?
+
+## TRAJECTORY ASSESSMENT
+One paragraph: Is this business accelerating, stable, or deteriorating? What is the single most \
+important trend? What would change the trajectory?
+
+--- FILING EXTRACTIONS (chronological) ---
+
+{combined}
+
+--- END EXTRACTIONS ---
+
+Write the full trend analysis now. Be specific — every claim must cite a number from the data:"""
+
+    result = await _ollama_call(
+        prompt, num_predict=3072, temperature=0.15, timeout=120.0, num_ctx=32768,
+    )
+    return result or ""
+
+
+async def summarize_company_filings(company_name: str) -> dict:
+    """Full EDGAR analysis pipeline: fetch filings → extract data → synthesize trends.
+
+    Returns {company, filings: [{form, date, summary}], trend_analysis, error}.
+    """
+    edgar = await get_company_filings(company_name)
+    if edgar.get("error") or not edgar.get("filings"):
+        return {
+            "company": company_name,
+            "filings": [],
+            "trend_analysis": "",
+            "error": edgar.get("error", "No filings found."),
+        }
+
+    # Extract structured data from each filing (sequential to avoid overloading)
+    filing_summaries = []
+    for f in edgar["filings"]:
+        logger.info("Extracting data from %s filed %s for %s...", f["form"], f["date"], company_name)
+        summary = await _extract_edgar_filing(
+            company_name, f["form"], f["date"], f.get("key_sections", ""),
+        )
+        filing_summaries.append({
+            "form": f["form"],
+            "date": f["date"],
+            "url": f.get("url", ""),
+            "summary": summary,
+            "text_length": f.get("text_length", 0),
+        })
+
+    # Synthesize trend analysis across all filings
+    logger.info("Synthesizing quarterly trends for %s...", company_name)
+    trend_analysis = await _synthesize_edgar_filings(company_name, filing_summaries)
+
+    return {
+        "company": company_name,
+        "cik": edgar.get("cik"),
+        "filing_count": edgar.get("filing_count", {}),
+        "filings": filing_summaries,
+        "trend_analysis": trend_analysis,
+        "error": None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# EDGAR analysis persistence (disk cache)
+# ---------------------------------------------------------------------------
+
+EDGAR_CACHE_DIR = Path(__file__).parent.parent / ".cache" / "edgar_analyses"
+
+
+def _edgar_path(company_name: str) -> Path:
+    safe = re.sub(r'[^\w\-.]', '_', company_name.strip().lower())
+    return EDGAR_CACHE_DIR / f"{safe}.json"
+
+
+def save_edgar_analysis(result: dict) -> dict:
+    """Persist an EDGAR analysis result to disk.
+
+    Returns {saved: True/False, path, company, date}.
+    """
+    company = result.get("company", "")
+    if not company or result.get("error"):
+        return {"saved": False, "error": "Nothing to save — analysis has errors or no company."}
+
+    try:
+        EDGAR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        payload = {
+            **result,
+            "saved_at": date.today().isoformat(),
+        }
+        path = _edgar_path(company)
+        path.write_text(json.dumps(payload, default=str))
+        logger.info("Saved EDGAR analysis for %s to %s", company, path)
+        return {"saved": True, "path": str(path), "company": company, "date": payload["saved_at"]}
+    except Exception as e:
+        logger.warning("Failed to save EDGAR analysis for %s: %s", company, e)
+        return {"saved": False, "error": str(e)}
+
+
+def load_edgar_analysis(company_name: str) -> dict | None:
+    """Load a saved EDGAR analysis from disk."""
+    path = _edgar_path(company_name)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except Exception as e:
+        logger.warning("Failed to load EDGAR analysis from %s: %s", path, e)
+        return None
+
+
+def list_saved_edgar_analyses() -> list[dict]:
+    """List all saved EDGAR analyses with metadata."""
+    if not EDGAR_CACHE_DIR.exists():
+        return []
+    results = []
+    for p in sorted(EDGAR_CACHE_DIR.glob("*.json")):
+        try:
+            data = json.loads(p.read_text())
+            fc = data.get("filing_count", {})
+            results.append({
+                "company": data.get("company", p.stem),
+                "saved_at": data.get("saved_at", "?"),
+                "filing_count": fc,
+                "has_trend": bool(data.get("trend_analysis")),
+                "num_filings": len(data.get("filings", [])),
+            })
+        except Exception:
+            continue
+    return results
+
+
+def delete_edgar_analysis(company_name: str) -> bool:
+    """Delete a saved EDGAR analysis."""
+    path = _edgar_path(company_name)
+    if path.exists():
+        path.unlink()
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Macro-aligned cross-reference analysis
+# ---------------------------------------------------------------------------
+
+async def generate_macro_aligned_analysis(company_names: list[str] | None = None) -> dict:
+    """Cross-reference saved EDGAR company analyses with current macro conditions.
+
+    Loads saved EDGAR analyses (or all if none specified), gathers a full macro
+    snapshot, and asks: are company trends aligned with macro? Who's fighting
+    the macro tide? Who's riding tailwinds?
+
+    Returns {analysis, companies_used, macro_regime, error}.
+    """
+    # Load saved EDGAR analyses
+    saved = list_saved_edgar_analyses()
+    if not saved:
+        return {
+            "analysis": None,
+            "companies_used": [],
+            "error": "No saved SEC analyses found. Run EDGAR analysis on companies first, then save them.",
+        }
+
+    # Filter to requested companies, or use all
+    if company_names:
+        names_lower = {n.lower() for n in company_names}
+        saved = [s for s in saved if s["company"].lower() in names_lower]
+        if not saved:
+            return {
+                "analysis": None,
+                "companies_used": [],
+                "error": f"None of the requested companies have saved analyses.",
+            }
+
+    # Load full EDGAR data for each company
+    company_sections = []
+    companies_used = []
+    for s in saved:
+        data = load_edgar_analysis(s["company"])
+        if not data:
+            continue
+
+        companies_used.append(s["company"])
+
+        # Build a compact representation of the company's filing data
+        parts = []
+        for f in data.get("filings", []):
+            if f.get("summary"):
+                parts.append(f"  [{f['form']} {f['date']}] {f['summary'][:3000]}")
+
+        trend = data.get("trend_analysis", "")
+        company_block = f"""### {s['company']}
+Filing data ({s.get('num_filings', '?')} filings):
+{chr(10).join(parts)}
+
+Quarterly trend synthesis:
+{trend[:4000] if trend else 'No trend analysis available.'}"""
+        company_sections.append(company_block)
+
+    if not company_sections:
+        return {
+            "analysis": None,
+            "companies_used": [],
+            "error": "Could not load any saved analyses.",
+        }
+
+    # Gather current macro snapshot
+    logger.info("Gathering macro snapshot for cross-reference...")
+    macro_snapshot = await _gather_macro_snapshot()
+
+    combined_companies = "\n\n".join(company_sections)
+
+    prompt = f"""You are a senior macro-strategist and equity analyst. You have two datasets:
+
+1. **MACRO ENVIRONMENT** — current economic indicators, market regime, liquidity, yields, sentiment
+2. **COMPANY SEC FILINGS** — structured financial data from {len(companies_used)} companies' \
+recent 10-K/10-Q filings with quarterly trend analyses
+
+Your task: CROSS-REFERENCE these datasets to find alignment and divergence.
+
+===== MACRO ENVIRONMENT =====
+
+{macro_snapshot}
+
+===== COMPANY SEC FILINGS =====
+
+{combined_companies}
+
+===== END DATA =====
+
+## REQUIRED OUTPUT
+
+### 1. MACRO-COMPANY ALIGNMENT MATRIX
+For each company, assess:
+- Is revenue trend ALIGNED or DIVERGENT with macro cycle? (e.g., company growing while macro slowing = strength)
+- Are margins under pressure from macro factors (inflation, rates, FX)?
+- Is guidance trajectory consistent with macro direction?
+
+### 2. TAILWIND vs HEADWIND CLASSIFICATION
+Classify each company:
+- **MACRO TAILWIND** — company benefits from current macro (e.g., rate-sensitive company in cutting cycle)
+- **MACRO HEADWIND** — company fights the macro (e.g., consumer discretionary in tightening cycle)
+- **MACRO NEUTRAL** — company largely insulated from current macro forces
+Explain WHY with specific data from both macro and filings.
+
+### 3. CROSS-COMPANY PATTERNS
+- Which companies show similar filing trends? What does that tell us about the sector/economy?
+- Any company showing divergent trend from its peers? That's the most interesting signal.
+- Are filing-level risks (from SEC documents) corroborated by macro indicators?
+
+### 4. SECTOR ROTATION IMPLICATIONS
+Based on the macro regime + company data:
+- Where is capital likely flowing? (sectors, geographies)
+- Which of these companies are best-positioned for the NEXT 6-12 months?
+- Which face the highest risk of earnings disappointment given macro trajectory?
+
+### 5. CONTRADICTIONS & HIDDEN SIGNALS
+- Where do company filings contradict macro signals? (e.g., company guiding up while macro deteriorating)
+- These contradictions are the most valuable — either the company knows something the macro doesn't, or they're about to hit a wall.
+
+### 6. ACTIONABLE RANKING
+Rank the companies from most to least attractive given the macro-alignment analysis. \
+For each, give a 1-sentence verdict and the single most important factor.
+
+Be specific. Every claim must cite a number from either the macro data or the SEC filings."""
+
+    logger.info("Running macro-aligned analysis for %d companies...", len(companies_used))
+    analysis = await _ollama_call(
+        prompt, num_predict=8192, temperature=0.25, timeout=600.0, num_ctx=32768,
+    )
+
+    return {
+        "analysis": analysis or None,
+        "companies_used": companies_used,
+        "macro_regime": None,
+        "error": None if analysis else "Ollama analysis failed.",
+        "model": settings.ollama_model,
+        "date": date.today().isoformat(),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -481,9 +953,17 @@ def _get_stock_fundamentals(stock_ids: list[str]) -> list[dict]:
 
 def _format_stock_fundamentals(c: dict) -> str:
     name = c.get("name", "?")
-    cap = c.get("market_cap_bn")
-    cap_str = f"${cap:.1f}B" if cap and cap < 1000 else f"${cap / 1000:.1f}T" if cap else "?"
-    lines = [f"Company: {name}", f"Market Cap: {cap_str}"]
+    lines = [f"Company: {name}"]
+
+    price = c.get("price")
+    ma200 = c.get("ma_200d")
+    if price is not None:
+        lines.append(f"Price: {price:.2f}")
+    if ma200 is not None and price is not None and ma200 > 0:
+        delta = round((price / ma200 - 1) * 100, 1)
+        lines.append(
+            f"200d MA: {ma200:.2f} (price {delta:+.1f}% vs MA, {'above' if delta > 0 else 'below'} trend)"
+        )
 
     pe = c.get("pe_ratio")
     pe3y = c.get("pe_3y_avg")
@@ -499,12 +979,61 @@ def _format_stock_fundamentals(c: dict) -> str:
     lines.append(f"Dividend Yield: {div:.1f}%" if div else "Dividend Yield: —")
     margin = c.get("profit_margin")
     lines.append(f"Profit Margin: {margin:.1f}%" if margin else "Profit Margin: —")
-    eg = c.get("earnings_growth_1y")
-    lines.append(f"Earnings Growth 1Y: {eg:+.1f}%" if eg is not None else "Earnings Growth 1Y: —")
-    p3m = c.get("price_change_3m")
-    p1y = c.get("price_change_1y")
-    lines.append(f"Price Change 3M: {p3m:+.1f}%" if p3m is not None else "Price Change 3M: —")
-    lines.append(f"Price Change 1Y: {p1y:+.1f}%" if p1y is not None else "Price Change 1Y: —")
+
+    roic = c.get("roic")
+    roic5 = c.get("roic_5y_avg")
+    lines.append(f"ROIC: {roic:.1f}%" if roic is not None else "ROIC: —")
+    lines.append(f"ROIC 5Y Avg: {roic5:.1f}%" if roic5 is not None else "ROIC 5Y Avg: —")
+    roe = c.get("roe")
+    lines.append(f"ROE: {roe:.1f}%" if roe is not None else "ROE: —")
+    roc3 = c.get("roc_3y_avg")
+    lines.append(f"ROC 3Y Avg: {roc3:.1f}%" if roc3 is not None else "ROC 3Y Avg: —")
+
+    # Mauboussin Economic Profit analysis — the value creation question
+    ep = _ep_metrics(c)
+    lines.append("")
+    lines.append(f"## Economic Profit (Mauboussin, WACC={ep.wacc_used:.1f}%)")
+    if ep.ep_spread_current is not None:
+        lines.append(f"ROIC - WACC (current): {ep.ep_spread_current:+.1f} pp")
+    else:
+        lines.append("ROIC - WACC (current): —")
+    if ep.ep_spread_5y is not None:
+        tag = (
+            "STRONG value creator" if ep.ep_spread_5y >= 10
+            else "value creator" if ep.ep_spread_5y >= 0
+            else "VALUE DESTROYER"
+        )
+        lines.append(f"ROIC 5Y - WACC (through-cycle): {ep.ep_spread_5y:+.1f} pp  [{tag}]")
+    else:
+        lines.append("ROIC 5Y - WACC (through-cycle): —")
+    if ep.ep_sustainability is not None:
+        if 0.85 <= ep.ep_sustainability <= 1.15:
+            sus_tag = "stable"
+        elif ep.ep_sustainability > 1.15:
+            sus_tag = f"current {(ep.ep_sustainability-1)*100:+.0f}% vs 5Y — may fade"
+        else:
+            sus_tag = f"current {(ep.ep_sustainability-1)*100:+.0f}% vs 5Y — eroding"
+        lines.append(f"ROIC Sustainability (current/5Y): {ep.ep_sustainability:.2f} [{sus_tag}]")
+    else:
+        lines.append("ROIC Sustainability: —")
+    lines.append(f"Value Creation Quadrant: {ep.quadrant}")
+    lines.append("")
+
+    eg3 = c.get("earnings_growth_3y")
+    lines.append(f"Earnings Growth 3Y: {eg3:+.1f}%" if eg3 is not None else "Earnings Growth 3Y: —")
+    ebit = c.get("ebit_growth_yoy")
+    lines.append(f"EBIT Growth YoY: {ebit:+.1f}%" if ebit is not None else "EBIT Growth YoY: —")
+    fcf = c.get("fcf_per_share_growth_1y")
+    lines.append(f"FCF/Share Growth 1Y: {fcf:+.1f}%" if fcf is not None else "FCF/Share Growth 1Y: —")
+    eq1 = c.get("equity_growth_1y")
+    lines.append(f"Equity Growth 1Y: {eq1:+.1f}%" if eq1 is not None else "Equity Growth 1Y: —")
+    eq3 = c.get("equity_growth_3y")
+    lines.append(f"Equity Growth 3Y: {eq3:+.1f}%" if eq3 is not None else "Equity Growth 3Y: —")
+
+    cash = c.get("cash_per_share")
+    lines.append(f"Cash per Share: {cash:.2f}" if cash is not None else "Cash per Share: —")
+    nd = c.get("net_debt_ebitda")
+    lines.append(f"Net Debt / EBITDA: {nd:+.1f}x" if nd is not None else "Net Debt / EBITDA: —")
     sc = c.get("share_change_3y")
     lines.append(f"Share Count Change 3Y: {sc:+.1f}%" if sc is not None else "Share Count Change 3Y: —")
 
@@ -531,50 +1060,122 @@ note Mr. Market is offering prices driven by emotion, not fundamentals.
 - Think downside-first. For each signal, ask: "What is the risk of permanent capital loss?"
 - Be contrarian with discipline. Extreme greed → lean cautious. Extreme fear → look for opportunity.
 
-**Burton Malkiel (A Random Walk Down Wall Street):**
-- Acknowledge behavioral biases in sentiment data.
-- Consider broad index exposure as the default; only recommend active tilts with genuine evidence.
+**Martin Armstrong (Economic Confidence Model):**
+- Capital flows drive everything. Money doesn't disappear — it moves between asset classes \
+(equities → bonds → commodities → cash) and between regions (US → EU → Asia). Track where \
+capital is flowing NOW and where it's accelerating. The capital flow regime is the single \
+most important signal for understanding what's actually happening vs what people say is happening.
+- Regime persistence matters. When 1W, 1M, and 3M show the same regime, the trend is entrenched. \
+When 1W diverges from 1M, a regime change may be beginning — this is the highest-signal moment.
+- Commodity breakdown reveals the type of inflation. Precious metals rising = monetary debasement fear. \
+Energy rising + industrial metals falling = supply shock. Everything rising = demand-pull inflation.
 
-## YOUR ANALYSIS MUST
+**Jim Simons (Renaissance Technologies):**
+- Correlations ARE the signal. When historically correlated assets diverge, something is breaking \
+before it shows up in headlines. Every divergence has an interpretation — state it.
+- Cycles are real but probabilistic. Use cycle phase alignment for timing awareness, not certainty.
 
-1. Identify the 3-5 most important signals — cite exact numbers (e.g. "CAPE at 34.2x vs mean 17.1x")
-2. Assess the current macro regime (risk-on, risk-off, transition) with evidence
-3. **Bond market analysis**: interpret yield curve shape (inverted/flat/normal), cross-country yield \
-differentials (US vs DE vs JP), and recent yield movements. An inverted curve historically signals \
-recession risk. Rising yields tighten financial conditions. Compare short vs long end moves.
-4. **Equity Risk Premium**: compare ERP across markets — which markets offer the best compensation \
-for equity risk vs bonds? Flag TINA conditions (bonds yield < 2%) or duration warnings (high P/E + \
-high bond yields). Compare current ERP to historical averages — is equity cheap or expensive vs bonds?
-5. Margin of safety analysis: how much buffer before valuations become dangerous?
-6. Highlight divergences or contradictions between indicators (e.g. ERP says equities cheap but \
-CAPE says expensive — what does that mean?)
-7. Actionable positioning (equities, bonds, commodities, cash) — include specific bond duration \
-recommendations (short/intermediate/long) and geographic preferences based on yield differentials
-8. **Leading indicators**: interpret building permits, manufacturing hours, durable goods orders, \
-NFCI, and retail sales. These lead the economy by 3-9 months. Declining permits + falling \
-manufacturing hours + tightening NFCI = recession setup. Cross-reference with yield curve signal.
-9. **Cross-asset correlations** (Simons-inspired): analyze the 30d rolling correlation matrix. \
-When correlations break from historical norms, regimes are shifting. Key signals: \
-(a) SPX/VIX correlation weakening = complacency, (b) stocks and bonds falling together = stagflation risk, \
-(c) equity indices decoupling (SPX vs Nikkei/Stoxx) = regional divergence, (d) gold/dollar both rising = \
-extreme safe-haven demand, (e) oil/copper diverging = demand destruction. Flag ALL active divergences \
-and explain what they mean for positioning. This is the most forward-looking signal in the dataset.
-10. **Capital flow regime** (Armstrong-inspired): identify where capital is flowing — equities vs bonds vs \
-commodities vs USD. The 1W/1M/3M regime comparison shows whether the current flow is accelerating or \
-reversing. Regional rotation shows which geographies are attracting/losing capital. Key regimes: \
-RISK_ON (into equities), RISK_OFF (into bonds/USD), STAGFLATION (equities down + commodities up), \
-DEFLATION (bonds up + everything else down), DOLLAR_SQUEEZE (USD surging). Cross-reference with \
-correlation data and leading indicators.
-11. **Cycle analysis**: interpret the FFT-derived dominant cycles. When most assets are RISING/BOTTOMING, \
-cyclical tailwind. When most are DECLINING/PEAKING, headwind. The "days to turn" projection is \
-probabilistic — use it for timing awareness, not precise predictions. Cross-reference cycle alignment \
-with the capital flow regime for conviction.
-12. Flag biggest risks for permanent capital loss
-13. Conviction level (LOW/MEDIUM/HIGH) and what data would change your view
+**Michael Mauboussin (Return on Invested Capital):**
+- Value creation = (ROIC − WACC) × Invested Capital. Growth only adds value when ROIC > WACC. \
+A company growing fast with ROIC below its cost of capital is destroying value with every \
+dollar reinvested — this is the single most dangerous profile.
+- The through-cycle ROIC (5-year average) is more reliable than current ROIC; single-year \
+figures fade toward the cost of capital as competition catches up.
+- Classify companies into four quadrants: Compounders (high spread + growing), Cash Cows \
+(high spread + stable), Value Destroyers (negative spread + growing), Dead Money (negative \
+spread + flat). Compounders compound; value destroyers burn capital while looking busy.
+- When judging universe quality, use % of companies creating economic value and median ROIC−WACC \
+spread, not just average P/E.
 
-CRITICAL: Every claim MUST cite a specific number from the data. Never say "elevated" without the value.
+## YOUR ANALYSIS — REQUIRED STRUCTURE
 
-Be direct. Take a view. Format with clear markdown headers."""
+Use exactly these sections in order. Each section must cite specific numbers.
+
+### 1. MACRO REGIME ASSESSMENT
+- State the overall regime (risk-on, risk-off, transition, stagflation, etc.) with evidence
+- Cite the capital flow regime across 1W/1M/3M — is it persistent, shifting, or conflicting?
+- Identify the 3-5 most important signals driving the regime
+
+### 2. CAPITAL FLOW ANALYSIS (Armstrong Framework)
+This is the most important section. Capital flows reveal the truth that sentiment obscures.
+- **Asset class flows**: Where is capital going? Which asset class is winning (1M, 3M)? \
+Which is losing? Is the flow accelerating (1W same as 1M) or reversing (1W different from 1M)?
+- **Regional rotation**: Which geographies are attracting capital? Compare 1M vs 3M to spot \
+rotation. If Asia is -11% but was flat 3M ago, capital is actively fleeing. If Europe outperforms \
+US, there's a reason — find it in the data.
+- **Commodity structure**: Break down precious metals vs industrial vs energy. \
+Gold + Silver up but Copper down = fear trade, not growth. Energy up + everything else flat = \
+supply shock. All commodities up = reflation or inflation.
+- **Weekly flow trend**: Use the 4-week trend to identify momentum. Are equity flows getting \
+worse each week? Are commodity inflows accelerating? This is the pulse of the market.
+- **Regime trend**: Is the regime PERSISTENT (same across 1W/1M/3M), SHIFTING (1W diverges), \
+or ESTABLISHED? A persistent regime has momentum. A shifting regime is the highest-alpha signal.
+
+### 3. CROSS-ASSET CORRELATIONS (Simons Framework)
+- Flag EVERY active divergence and explain what it means
+- Key patterns: (a) SPX/VIX correlation weakening = complacency, (b) stocks and bonds both \
+falling = stagflation, (c) equity indices decoupling = regional divergence, (d) gold/dollar \
+both rising = extreme fear, (e) oil/copper diverging = demand destruction
+- The correlation regime (STABLE/STRESSED/TRANSITIONING) tells you how much to trust \
+historical relationships for positioning
+
+### 4. CYCLE ANALYSIS
+- State the overall cycle alignment (bullish/bearish convergence or mixed)
+- Highlight the 2-3 most actionable cycle signals (e.g., "VIX in declining phase suggests \
+volatility compression for ~4 more days, but SPX approaching cycle peak in ~11d")
+- Cross-reference with capital flows: do cycles confirm or contradict the flow regime?
+
+### 5. BOND MARKET & YIELD CURVE
+- Interpret yield curve shape, cross-country differentials, and recent yield movements
+- Duration recommendation (short/intermediate/long) based on yield curve + inflation + flows
+
+### 6. EQUITY RISK PREMIUM
+- Compare ERP across markets — which offer best compensation for risk vs bonds?
+- Flag TINA conditions or duration warnings
+
+### 7. VALUATION & MARGIN OF SAFETY
+- CAPE, Buffett Indicator, average P/E vs history
+- How much buffer before valuations become dangerous?
+- **Economic Profit scan (Mauboussin)**: cite the universe % value creators and median \
+ROIC−WACC spread from the data. Is this a market where most companies earn their cost of \
+capital, or a market of value destroyers? Highlight the top 3-5 compounders from the \
+leaderboard. Flag any companies in the Value Destroyer quadrant — high growth without \
+excess returns is a trap.
+
+### 8. LEADING INDICATORS & LABOR
+- Leading indicators lead by 3-9 months. What are they saying about the next 2 quarters?
+- Cross-reference with yield curve and capital flow regime
+
+### 9. LIQUIDITY & MONETARY POLICY
+- M2, Fed/ECB balance sheets, DXY — is liquidity expanding or contracting?
+- How does this align with capital flows? (tight liquidity + risk-on flows = fragile rally)
+
+### 10. CONTRADICTIONS & DIVERGENCES
+- List every contradiction between different data sources
+- e.g., "Capital flows say STAGFLATION but cycles say BULLISH_CONVERGENCE — this likely means \
+the cyclical bottom is near but the fundamental regime hasn't turned yet"
+
+### 11. POSITIONING & ALLOCATION
+Specific, actionable recommendations:
+- **Equities**: overweight/underweight, geographic tilt (US vs EU vs Asia), rationale
+- **Bonds**: duration, credit quality, geographic preference
+- **Commodities**: precious vs industrial vs energy, direction
+- **Cash/USD**: weight, rationale
+- **Hedges**: if any warranted (e.g., VIX calls if complacency detected)
+
+### 12. RISK ASSESSMENT & CONVICTION
+- Top 3 risks for permanent capital loss (not just drawdown — permanent impairment)
+- Conviction level (LOW/MEDIUM/HIGH)
+- What specific data points would change your view (be precise: "if SPX weekly close > X" \
+or "if capital flow regime shifts from STAGFLATION to RISK_ON")
+
+## RULES
+
+- Every claim MUST cite a specific number from the data. Never say "elevated" without the value.
+- The Capital Flow section (#2) should be the longest and most detailed — it's the core signal.
+- When capital flows and correlations agree, conviction is HIGH. When they disagree, explain why.
+- Be direct. Take a view. Don't hedge with "on the other hand" unless there's a genuine contradiction.
+- The weekly flow trend is your most granular timing signal — use it."""
 
 
 async def generate_macro_analysis() -> dict:
@@ -600,7 +1201,9 @@ Here is today's macro data:
 
 Provide your macro analysis and investment outlook. Ground every claim in specific numbers from the data."""
 
-    analysis = await _ollama_call(prompt, num_predict=3072, temperature=0.3)
+    analysis = await _ollama_call(
+        prompt, num_predict=8192, temperature=0.3, timeout=600.0, num_ctx=32768,
+    )
 
     if not analysis:
         result = {
@@ -628,26 +1231,33 @@ Provide your macro analysis and investment outlook. Ground every claim in specif
 # ---------------------------------------------------------------------------
 
 STOCK_JSON_PROMPT = """You are an expert investment analyst. Analyze {company_name} using ALL the data \
-provided below. Your task is to produce a structured investment summary.
+provided below. Your task is to produce a comprehensive structured investment summary.
 
-## DATA SOURCES PROVIDED
+## DATA SOURCES PROVIDED (in order of reliability)
 
-1. Börsdata fundamentals (P/E, margins, growth, price action)
-2. Financial results & filings (10-K, 10-Q, quarterly reports)
-3. Earnings call transcripts & management tone
-4. Credible news (Reuters, Bloomberg, Financial Times)
-5. Insider & analyst activity (transactions, ratings, price targets)
-6. Competitive position & industry trends
-7. Alternative data (Google Trends, app rankings, hiring, reviews)
-8. Social & retail sentiment (Reddit, Twitter — LOW WEIGHT)
+1. **SEC EDGAR filings** — Structured data extracted from last 4 quarterly reports (10-Q) + annual \
+report (10-K), with quarterly trend analysis. THIS IS THE PRIMARY SOURCE OF TRUTH for all financial \
+numbers. Revenue, margins, EPS, cash flow, debt, and guidance come from here.
+2. Börsdata fundamentals (P/E, margins, growth, price action, market cap)
+3. Quantitative factor scores (value, quality, momentum, growth, risk — cross-sectional percentile ranks)
+4. Price & risk statistics (returns, volatility, drawdown, 52-week range)
+5. Web research across 8 dimensions: earnings calls, news, insiders, analysts, competition, alt data, sentiment, risks
 
 ## CRITICAL INSTRUCTIONS
 
-- COMPARE signals across sources. If analysts are bullish but insiders are selling, flag it.
-- IDENTIFY contradictions between data sources explicitly.
+- **SEC filings are ground truth.** If web research contradicts SEC filings, trust the filings.
+- Build your revenue and margin analysis from the QUARTERLY TREND data — show Q1→Q2→Q3→Q4 progression.
 - Every claim MUST cite a specific number, date, or name from the data. No vague claims.
+- COMPARE signals across ALL sources. Flag every contradiction explicitly.
 - If data for a field is unavailable, write "Data unavailable" — do NOT invent numbers.
-- Focus on: growth trends, margin trends, valuation vs history, risks, and opportunities.
+- Write DETAILED analysis in each field — 3-6 sentences with specific data points. This is a \
+professional investment memo, not a summary.
+- **Apply the Mauboussin Economic Profit test** to every verdict. The fundamentals block \
+includes ROIC − WACC spread (current and 5Y), a sustainability ratio, and a value-creation \
+quadrant. A high growth rate is WORTH nothing if the 5Y ROIC − WACC spread is negative — that \
+business is destroying value as it grows. Conversely, a Cash Cow with a modest growth rate but \
+a wide, sustained spread can outperform a flashy growth story. State the quadrant explicitly \
+in your verdict_reasoning and let it constrain your BUY/HOLD/AVOID call.
 
 ## OUTPUT FORMAT
 
@@ -655,25 +1265,44 @@ Return ONLY valid JSON (no text before or after). Use exactly this structure:
 
 {{
   "company_name": "{company_name}",
-  "revenue_growth": "Specific revenue growth with numbers, trend direction, and comparison to prior periods",
-  "margin_trends": "Gross/operating/net margin trends with specific percentages and direction",
-  "bull_case": "The 2-3 strongest reasons to buy, each backed by specific data points",
-  "bear_case": "The 2-3 strongest reasons to avoid, each backed by specific data points",
-  "key_risks": ["risk 1 with severity HIGH/MEDIUM/LOW", "risk 2", "risk 3"],
-  "valuation_summary": "Current P/E vs 3Y avg, PEG, how it compares to sector, margin of safety assessment",
-  "alternative_data_insights": "Google Trends, app data, hiring signals, employee sentiment — or 'Data unavailable'",
-  "management_tone": "From earnings calls: confident/cautious/defensive, key quotes, guidance changes — or 'Data unavailable'",
-  "insider_activity": "Net insider buying/selling with names, amounts, dates — or 'Data unavailable'",
-  "analyst_consensus": "Rating, price targets (avg/high/low), recent changes — or 'Data unavailable'",
-  "competitive_moat": "What is the moat? How durable? What would destroy it?",
-  "catalyst_timeline": "Upcoming events with dates that could move the stock",
-  "cross_source_contradictions": "Where do different data sources disagree? What does that mean?",
+  "revenue_growth": "Quarter-by-quarter revenue progression with exact figures (e.g. Q1: $X.XB, Q2: $X.XB). \
+YoY growth rates per quarter. Is growth accelerating or decelerating? Segment drivers.",
+  "margin_trends": "Gross margin Q1→Q4 progression (exact %). Operating margin same. Net margin same. \
+What is driving expansion/compression? One-time items vs structural changes.",
+  "bull_case": "The 3-4 strongest reasons to buy. Each must cite a specific number. Include: \
+financial momentum, competitive advantages, upcoming catalysts, valuation support.",
+  "bear_case": "The 3-4 strongest reasons to avoid. Each must cite a specific number. Include: \
+financial deterioration signals, competitive threats, valuation risk, macro headwinds.",
+  "key_risks": ["risk 1: [description] — severity HIGH/MEDIUM/LOW — [what SEC filings say about this]", \
+"risk 2: same format", "risk 3", "risk 4", "risk 5"],
+  "valuation_summary": "Current P/E vs 3Y avg. PEG ratio. How EPS trend from filings affects forward P/E. \
+Margin of safety calculation. What price would make this a clear buy/avoid?",
+  "economic_profit": "Mauboussin EP analysis. State the 5Y ROIC-WACC spread (pp), the quadrant \
+(Compounder/Cash Cow/Value Destroyer/Dead Money/Neutral), and the sustainability ratio. Is the \
+business genuinely creating value, or is growth masking a sub-WACC return profile? Compare \
+current spread to 5Y — is the moat widening, stable, or fading? This single field often \
+determines whether growth is good or bad for the thesis.",
+  "alternative_data_insights": "Google Trends direction, app rankings, hiring signals (growing/shrinking), \
+Glassdoor/employee sentiment, patent filings — or 'Data unavailable'",
+  "management_tone": "Direct quotes from MD&A or earnings calls. Confident/cautious/defensive? \
+How has guidance changed across the 4 quarters? Any sandbagging or aggressive promises?",
+  "insider_activity": "Net insider buying/selling with names, amounts, dates. Cluster buys or sells? \
+Does insider behavior match management's public statements?",
+  "analyst_consensus": "Rating distribution, average/high/low price targets, recent upgrades/downgrades \
+with firm names and dates — or 'Data unavailable'",
+  "competitive_moat": "Specific moat type (network effects, switching costs, IP, scale). Evidence from \
+financials (margin stability, pricing power). What would erode it? Timeline of competitive threats.",
+  "catalyst_timeline": "Upcoming events with specific dates: earnings, product launches, FDA approvals, \
+contract renewals, debt maturities, regulatory decisions. Next 6-12 months.",
+  "cross_source_contradictions": "Where do SEC filings vs web research vs quant scores disagree? \
+E.g., filings show margin compression but analysts still bullish — what explains the gap?",
   "verdict": "BUY / HOLD / AVOID",
   "conviction": "LOW / MEDIUM / HIGH",
-  "verdict_reasoning": "The single most important factor and what price/event would change your view"
+  "verdict_reasoning": "3-4 sentences. The primary factor driving the verdict. What price/event would \
+reverse it. Specific downside risk and upside potential with numbers."
 }}
 
-Provide detailed reasoning in each field (2-4 sentences minimum). Do not summarize — extract actionable insights."""
+Write a thorough analysis. Each field should be 3-6 detailed sentences with specific numbers."""
 
 
 async def _analyze_stock_structured(
@@ -704,8 +1333,13 @@ Quantitative Factor Scores (cross-sectional percentile ranks across {quant_score
     edgar_section = ""
     if edgar_summary:
         edgar_section = f"""
-SEC Filing Summary (10-K/10-Q):
+===== SEC EDGAR FILINGS (PRIMARY DATA SOURCE) =====
+Data extracted from the last 4 quarterly reports (10-Q) and most recent annual report (10-K).
+These are OFFICIAL SEC filings — the most reliable financial data available.
+Use this data to ground ALL claims about revenue, margins, EPS, guidance, and financial health.
+
 {edgar_summary}
+===== END SEC FILINGS =====
 """
 
     price_section = ""
@@ -740,7 +1374,9 @@ Web Research Brief:
 
 Return ONLY valid JSON for {name}. No text before or after the JSON."""
 
-    raw = await _ollama_call(prompt, num_predict=2048, temperature=0.2)
+    raw = await _ollama_call(
+        prompt, num_predict=6144, temperature=0.2, timeout=600.0, num_ctx=32768,
+    )
     if not raw:
         return None
 
@@ -830,17 +1466,22 @@ async def generate_stock_analyses(stock_ids: list[str]) -> dict:
         # Get quant scores for this stock
         quant = quant_scores_map.get(stock_id)
 
-        # Fetch EDGAR filings (US stocks only, best-effort)
+        # Fetch & summarize EDGAR filings (4 10-Qs + 1 10-K, with Ollama summarization)
         edgar_summary = ""
+        edgar_result = None
         try:
-            logger.info("Fetching EDGAR filings for %s...", name)
-            edgar = await get_company_filings(name)
-            if edgar.get("filings"):
+            logger.info("Fetching & summarizing EDGAR filings for %s...", name)
+            edgar_result = await summarize_company_filings(name)
+            if edgar_result and not edgar_result.get("error"):
                 parts = []
-                for f in edgar["filings"]:
-                    preview = f.get("text_preview", "")[:5000]
-                    if preview:
-                        parts.append(f"[{f['form']} filed {f['date']}]\n{preview}")
+                for f in edgar_result.get("filings", []):
+                    if f.get("summary"):
+                        parts.append(f"--- {f['form']} (filed {f['date']}) ---\n{f['summary']}")
+                if edgar_result.get("trend_analysis"):
+                    parts.append(
+                        f"--- QUARTERLY TREND SYNTHESIS (across all filings) ---\n"
+                        f"{edgar_result['trend_analysis']}"
+                    )
                 edgar_summary = "\n\n".join(parts) if parts else ""
         except Exception as e:
             logger.warning("EDGAR fetch failed for %s: %s", name, e)
@@ -866,13 +1507,22 @@ async def generate_stock_analyses(stock_ids: list[str]) -> dict:
         )
 
         if result:
-            # Attach quant scores, price stats, and sources to result
+            # Attach quant scores, price stats, sources, and EDGAR data to result
             if quant:
                 result["quant_scores"] = quant
             if price_stats:
                 result["price_stats"] = price_stats
             if research and research.get("sources"):
                 result["sources"] = research["sources"][:8]
+            if edgar_result and not edgar_result.get("error"):
+                result["edgar_filings"] = {
+                    "filing_count": edgar_result.get("filing_count", {}),
+                    "filings": [
+                        {"form": f["form"], "date": f["date"], "url": f.get("url", "")}
+                        for f in edgar_result.get("filings", [])
+                    ],
+                    "trend_analysis": edgar_result.get("trend_analysis", ""),
+                }
             stock_results.append(result)
 
     output = {

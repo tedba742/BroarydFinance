@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import type {
   MacroAnalysisData,
   StockAnalysisData,
   StockAnalysisResult,
+  EdgarAnalysisData,
+  SavedEdgarEntry,
+  MacroAlignedData,
   QuantScores,
   PortfolioRisk,
   PriceStats,
@@ -31,6 +34,70 @@ export default function AnalysisPage() {
   const [stockData, setStockData] = useState<StockAnalysisData | null>(null);
   const [stockLoading, setStockLoading] = useState(false);
   const [stockError, setStockError] = useState<string | null>(null);
+
+  // EDGAR standalone state
+  const [edgarCompany, setEdgarCompany] = useState("");
+  const [edgarData, setEdgarData] = useState<EdgarAnalysisData | null>(null);
+  const [edgarLoading, setEdgarLoading] = useState(false);
+  const [edgarError, setEdgarError] = useState<string | null>(null);
+
+  // Saved EDGAR analyses + macro cross-reference
+  const [savedAnalyses, setSavedAnalyses] = useState<SavedEdgarEntry[]>([]);
+  const [savingEdgar, setSavingEdgar] = useState(false);
+  const [alignedData, setAlignedData] = useState<MacroAlignedData | null>(null);
+  const [alignedLoading, setAlignedLoading] = useState(false);
+  const [alignedError, setAlignedError] = useState<string | null>(null);
+
+  const loadSaved = useCallback(async () => {
+    try {
+      const res = await fetch(`${BASE}/api/edgar/saved`);
+      if (res.ok) {
+        const data = await res.json();
+        setSavedAnalyses(data.analyses ?? []);
+      }
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => { loadSaved(); }, [loadSaved]);
+
+  const saveEdgarResult = async () => {
+    if (!edgarData || edgarData.error) return;
+    setSavingEdgar(true);
+    try {
+      const res = await fetch(`${BASE}/api/edgar/save`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ company: edgarData.company }),
+      });
+      if (res.ok) await loadSaved();
+    } catch { /* ignore */ }
+    finally { setSavingEdgar(false); }
+  };
+
+  const deleteSaved = async (company: string) => {
+    await fetch(`${BASE}/api/edgar/saved/${encodeURIComponent(company)}`, { method: "DELETE" });
+    await loadSaved();
+  };
+
+  const runMacroAligned = async () => {
+    setAlignedLoading(true);
+    setAlignedError(null);
+    try {
+      const res = await fetch(`${BASE}/api/analysis/macro-aligned`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) throw new Error(`API error ${res.status}`);
+      const result: MacroAlignedData = await res.json();
+      if (result.error) setAlignedError(result.error);
+      setAlignedData(result);
+    } catch (e) {
+      setAlignedError(e instanceof Error ? e.message : "Cross-reference failed");
+    } finally {
+      setAlignedLoading(false);
+    }
+  };
 
   const runMacro = async () => {
     setMacroLoading(true);
@@ -78,6 +145,29 @@ export default function AnalysisPage() {
     const macroP = runMacro();
     const stockP = stockIds.length > 0 ? runStocks() : Promise.resolve();
     await Promise.all([macroP, stockP]);
+  };
+
+  const runEdgar = async () => {
+    if (!edgarCompany.trim()) return;
+    setEdgarLoading(true);
+    setEdgarError(null);
+    try {
+      const res = await fetch(`${BASE}/api/edgar/analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ company: edgarCompany.trim() }),
+      });
+      if (!res.ok) throw new Error(`API error ${res.status}`);
+      const result: EdgarAnalysisData = await res.json();
+      if (result.error) setEdgarError(result.error);
+      setEdgarData(result);
+    } catch (e) {
+      setEdgarError(
+        e instanceof Error ? e.message : "Failed to fetch EDGAR filings"
+      );
+    } finally {
+      setEdgarLoading(false);
+    }
   };
 
   const removeStock = (id: string) => {
@@ -175,8 +265,9 @@ export default function AnalysisPage() {
               Deep-researching {stockIds.length} stock
               {stockIds.length > 1 ? "s" : ""} across 8 dimensions (financials,
               earnings calls, news, insiders, competition, alternative data,
-              social sentiment, risks), compressing research, and generating
-              structured analysis... This may take 3-6 minutes per stock.
+              social sentiment, risks), analyzing SEC EDGAR filings (4 quarterly + 1 annual),
+              compressing research, and generating structured analysis...
+              This may take 4-8 minutes per stock.
             </p>
           </div>
         )}
@@ -219,6 +310,141 @@ export default function AnalysisPage() {
             <summary>View raw macro data sent to AI</summary>
             <pre className="analysis-snapshot__pre">{macroData.snapshot}</pre>
           </details>
+        )}
+      </section>
+
+      {/* ---- EDGAR Deep-Dive Section ---- */}
+      <section className="page__section">
+        <h3 className="page__section-title">SEC EDGAR Filing Analysis</h3>
+        <p className="page__section-subtitle">
+          Deep-dive into any US-listed company's official SEC filings. Fetches the last 4 quarterly
+          reports (10-Q) and most recent annual report (10-K), extracts structured data with AI, and
+          synthesizes quarterly trends. Save analyses to cross-reference with macro conditions.
+        </p>
+
+        <div className="edgar-controls">
+          <input
+            className="edgar-input"
+            type="text"
+            placeholder="Company name (e.g. Apple Inc, Microsoft Corp)"
+            value={edgarCompany}
+            onChange={(e) => setEdgarCompany(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && runEdgar()}
+            disabled={edgarLoading}
+          />
+          <button
+            className="analysis-btn analysis-btn--edgar"
+            onClick={runEdgar}
+            disabled={edgarLoading || !edgarCompany.trim()}
+          >
+            {edgarLoading ? "Fetching & Analyzing..." : "Analyze SEC Filings"}
+          </button>
+        </div>
+
+        {edgarLoading && (
+          <div className="analysis-loading">
+            <LoadingSpinner />
+            <p className="analysis-loading__text">
+              Fetching SEC filings (4 quarterly + 1 annual), extracting key sections,
+              AI-summarizing each filing, and synthesizing quarterly trends...
+              This takes 2-5 minutes.
+            </p>
+          </div>
+        )}
+
+        {edgarError && <ErrorBanner message={edgarError} />}
+
+        {edgarData && !edgarData.error && (
+          <>
+            <div className="edgar-save-bar">
+              <button
+                className="analysis-btn analysis-btn--save"
+                onClick={saveEdgarResult}
+                disabled={savingEdgar}
+              >
+                {savingEdgar ? "Saving..." : "Save for Macro Cross-Reference"}
+              </button>
+            </div>
+            <EdgarResultPanel data={edgarData} />
+          </>
+        )}
+      </section>
+
+      {/* ---- Saved Analyses + Macro Cross-Reference ---- */}
+      <section className="page__section">
+        <h3 className="page__section-title">Macro + SEC Filing Cross-Reference</h3>
+        <p className="page__section-subtitle">
+          Save multiple company SEC analyses, then cross-reference them with the current macro
+          environment. Find which companies are riding macro tailwinds vs fighting headwinds.
+        </p>
+
+        {savedAnalyses.length > 0 ? (
+          <div className="saved-analyses">
+            <div className="saved-analyses__list">
+              {savedAnalyses.map((s) => (
+                <div key={s.company} className="saved-analyses__item">
+                  <div className="saved-analyses__info">
+                    <span className="saved-analyses__name">{s.company}</span>
+                    <span className="saved-analyses__meta">
+                      {s.num_filings} filings | saved {s.saved_at}
+                    </span>
+                  </div>
+                  <button
+                    className="saved-analyses__delete"
+                    onClick={() => deleteSaved(s.company)}
+                    title="Remove"
+                  >
+                    x
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button
+              className="analysis-btn analysis-btn--aligned"
+              onClick={runMacroAligned}
+              disabled={alignedLoading}
+            >
+              {alignedLoading
+                ? "Cross-Referencing..."
+                : `Cross-Reference ${savedAnalyses.length} Companies with Macro`}
+            </button>
+          </div>
+        ) : (
+          <p className="saved-analyses__empty">
+            No saved analyses yet. Run an EDGAR analysis above and click "Save for Macro Cross-Reference".
+          </p>
+        )}
+
+        {alignedLoading && (
+          <div className="analysis-loading">
+            <LoadingSpinner />
+            <p className="analysis-loading__text">
+              Loading saved SEC analyses, gathering current macro data, and running
+              AI cross-reference analysis... 2-4 minutes.
+            </p>
+          </div>
+        )}
+
+        {alignedError && <ErrorBanner message={alignedError} />}
+
+        {alignedData?.analysis && (
+          <div className="analysis-result aligned-result">
+            <div className="aligned-result__header">
+              <h2 className="analysis-result__title">Macro-Aligned Analysis</h2>
+              <span className="analysis-meta">
+                {alignedData.companies_used.length} companies | {alignedData.model} | {alignedData.date}
+              </span>
+            </div>
+            <div className="aligned-result__companies">
+              {alignedData.companies_used.map((c) => (
+                <span key={c} className="aligned-result__company-tag">{c}</span>
+              ))}
+            </div>
+            <div
+              className="analysis-content"
+              dangerouslySetInnerHTML={{ __html: markdownToHtml(alignedData.analysis) }}
+            />
+          </div>
         )}
       </section>
     </div>
@@ -285,6 +511,7 @@ function StockCard({ stock }: { stock: StockAnalysisResult }) {
         <CardField label="Revenue Growth" value={stock.revenue_growth} />
         <CardField label="Margin Trends" value={stock.margin_trends} />
         <CardField label="Valuation" value={stock.valuation_summary} />
+        <CardField label="Economic Profit (Mauboussin)" value={stock.economic_profit} />
         <CardField label="Competitive Moat" value={stock.competitive_moat} />
         <CardField label="Management Tone" value={stock.management_tone} />
         <CardField label="Insider Activity" value={stock.insider_activity} />
@@ -331,6 +558,9 @@ function StockCard({ stock }: { stock: StockAnalysisResult }) {
             <p>{stock.cross_source_contradictions}</p>
           </div>
         )}
+
+      {/* EDGAR filings */}
+      <EdgarFilingsSection stock={stock} />
 
       {/* Sources */}
       {stock.sources && stock.sources.length > 0 && (
@@ -520,6 +750,116 @@ function PriceStatsBar({ stats }: { stats: PriceStats }) {
             {fromHigh}%
           </span>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* EDGAR result panel (standalone)                                     */
+/* ------------------------------------------------------------------ */
+
+function EdgarResultPanel({ data }: { data: EdgarAnalysisData }) {
+  const { filings, trend_analysis, filing_count } = data;
+  const totalFilings = (filing_count?.["10-K"] ?? 0) + (filing_count?.["10-Q"] ?? 0);
+
+  return (
+    <div className="edgar-panel">
+      <div className="edgar-panel__header">
+        <h3>{data.company}</h3>
+        <span className="edgar-panel__meta">
+          CIK: {data.cik ?? "?"} | {totalFilings} filings analyzed
+          ({filing_count?.["10-K"] ?? 0} annual, {filing_count?.["10-Q"] ?? 0} quarterly)
+        </span>
+      </div>
+
+      {trend_analysis && (
+        <div className="edgar-panel__trend">
+          <h4>Quarterly Trend Analysis</h4>
+          <div
+            className="analysis-content"
+            dangerouslySetInnerHTML={{ __html: markdownToHtml(trend_analysis) }}
+          />
+        </div>
+      )}
+
+      {filings.length > 0 && (
+        <div className="edgar-panel__filings">
+          <h4>Individual Filing Summaries</h4>
+          {filings.map((f, i) => (
+            <details key={i} className="edgar-filing">
+              <summary className="edgar-filing__header">
+                <span className={`edgar-filing__badge edgar-filing__badge--${f.form === "10-K" ? "annual" : "quarterly"}`}>
+                  {f.form}
+                </span>
+                <span className="edgar-filing__date">Filed {f.date}</span>
+                {f.text_length > 0 && (
+                  <span className="edgar-filing__size">
+                    {Math.round(f.text_length / 1000)}K chars extracted
+                  </span>
+                )}
+              </summary>
+              {f.summary ? (
+                <div
+                  className="edgar-filing__summary analysis-content"
+                  dangerouslySetInnerHTML={{ __html: markdownToHtml(f.summary) }}
+                />
+              ) : (
+                <p className="edgar-filing__empty">No summary available for this filing.</p>
+              )}
+              {f.url && (
+                <a
+                  className="edgar-filing__link"
+                  href={f.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  View original filing on SEC.gov
+                </a>
+              )}
+            </details>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* EDGAR filings section in stock card                                 */
+/* ------------------------------------------------------------------ */
+
+function EdgarFilingsSection({ stock }: { stock: StockAnalysisResult }) {
+  const edgar = stock.edgar_filings;
+  if (!edgar || !edgar.filings?.length) return null;
+
+  return (
+    <div className="stock-card__edgar">
+      <h4>
+        SEC Filings ({edgar.filing_count?.["10-K"] ?? 0} annual,{" "}
+        {edgar.filing_count?.["10-Q"] ?? 0} quarterly)
+      </h4>
+      {edgar.trend_analysis && (
+        <details className="stock-card__edgar-trend">
+          <summary>Quarterly Trend Analysis</summary>
+          <div
+            className="analysis-content"
+            dangerouslySetInnerHTML={{ __html: markdownToHtml(edgar.trend_analysis) }}
+          />
+        </details>
+      )}
+      <div className="stock-card__edgar-links">
+        {edgar.filings.map((f, i) => (
+          <a
+            key={i}
+            className="stock-card__edgar-link"
+            href={f.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {f.form} ({f.date})
+          </a>
+        ))}
       </div>
     </div>
   );

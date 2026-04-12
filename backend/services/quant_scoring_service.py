@@ -7,10 +7,12 @@ normalize cross-sectionally, and produce composite factor scores.
 
 Factors:
   1. Value     — P/E discount to 3Y avg, P/E percentile (lower = cheaper), dividend yield
-  2. Quality   — profit margin rank, low share dilution, earnings consistency
-  3. Momentum  — 3M return rank, 1Y return rank, momentum acceleration
-  4. Growth    — earnings growth rank, PEG efficiency
-  5. Risk      — composite of valuation stretch, momentum decay, dilution risk
+  2. Quality   — Mauboussin Economic Profit: 5Y ROIC-WACC spread, ROIC sustainability,
+                 ROE, margin, buybacks
+  3. Momentum  — price vs 200-day moving average (trend-following proxy)
+  4. Growth    — earnings growth 3Y, EBIT growth YoY, FCF/share growth, equity growth, PEG efficiency
+  5. Risk      — valuation stretch, leverage (net debt / EBITDA), dilution risk,
+                 value destroyer penalty (growth with negative ROIC-WACC spread)
 
 Each factor is Z-score normalized across the universe, then combined into
 a weighted composite. Scores are 0-100 percentile ranks.
@@ -19,7 +21,9 @@ import math
 import logging
 from dataclasses import dataclass
 
+from config import settings
 from services.borsdata_service import get_all_companies
+from services.economic_profit_service import compute_metrics as _ep_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -97,17 +101,23 @@ def compute_universe_scores() -> dict[str, FactorScores]:
     if not companies:
         return {}
 
-    # Deduplicate by name (keep highest market cap share class)
+    # Deduplicate by name (keep first occurrence — no size field available anymore)
     seen: dict[str, dict] = {}
     for c in companies:
         name = c.get("name", "")
-        cap = c.get("market_cap_bn") or 0
-        if name not in seen or cap > (seen[name].get("market_cap_bn") or 0):
+        if name and name not in seen:
             seen[name] = c
     universe = list(seen.values())
 
-    # Filter to investable universe (market cap > 0.1B to reduce noise)
-    universe = [c for c in universe if (c.get("market_cap_bn") or 0) >= 0.1]
+    # Filter to investable universe: require at least P/E + one return metric
+    def _investable(c: dict) -> bool:
+        if c.get("pe_ratio") is None:
+            return False
+        if c.get("roic") is None and c.get("roe") is None and c.get("profit_margin") is None:
+            return False
+        return True
+
+    universe = [c for c in universe if _investable(c)]
 
     if len(universe) < 20:
         return {}
@@ -120,16 +130,45 @@ def compute_universe_scores() -> dict[str, FactorScores]:
     div_yields = [c.get("dividend_yield") for c in universe]
     profit_margins = [c.get("profit_margin") for c in universe]
     share_changes = [c.get("share_change_3y") for c in universe]
-    price_3m = [c.get("price_change_3m") for c in universe]
-    price_1y = [c.get("price_change_1y") for c in universe]
-    earnings_growth = [c.get("earnings_growth_1y") for c in universe]
+    roics = [c.get("roic") for c in universe]
+    roes = [c.get("roe") for c in universe]
+    # Economic Profit metrics (Mauboussin): through-cycle ROIC - WACC spread
+    ep_metrics_list = [_ep_metrics(c) for c in universe]
+    ep_spread_5y = [m.ep_spread_5y for m in ep_metrics_list]
+    ep_spread_current = [m.ep_spread_current for m in ep_metrics_list]
+    ep_sustainability = [m.ep_sustainability for m in ep_metrics_list]
+    ep_quadrants = [m.quadrant for m in ep_metrics_list]
+    # Price vs 200-day MA as a momentum proxy (percent above/below MA200)
+    ma_momentum: list[float | None] = []
+    for c in universe:
+        px = c.get("price")
+        ma = c.get("ma_200d")
+        if px is not None and ma is not None and ma > 0:
+            ma_momentum.append((px / ma - 1.0) * 100)
+        else:
+            ma_momentum.append(None)
+    earnings_growth = [c.get("earnings_growth_3y") for c in universe]
+    ebit_growth = [c.get("ebit_growth_yoy") for c in universe]
+    fcf_growth = [c.get("fcf_per_share_growth_1y") for c in universe]
+    equity_growth = [c.get("equity_growth_3y") for c in universe]
     peg_ratios = [c.get("peg_ratio") for c in universe]
+    net_debt_ebitda = [c.get("net_debt_ebitda") for c in universe]
 
     # Winsorize to cap outliers
     pe_ratios = _winsorize(pe_ratios)
     earnings_growth = _winsorize(earnings_growth, 2, 98)
-    price_3m = _winsorize(price_3m)
-    price_1y = _winsorize(price_1y)
+    ebit_growth = _winsorize(ebit_growth, 2, 98)
+    fcf_growth = _winsorize(fcf_growth, 2, 98)
+    equity_growth = _winsorize(equity_growth, 2, 98)
+    roics = _winsorize(roics, 2, 98)
+    roes = _winsorize(roes, 2, 98)
+    ma_momentum = _winsorize(ma_momentum)
+    net_debt_ebitda = _winsorize(net_debt_ebitda)
+    # EP spreads: ROIC values from emerging-market small caps can be absurd
+    # (e.g. 8000%+ on tiny invested capital). Winsorize hard so they don't
+    # dominate z-scores.
+    ep_spread_5y = _winsorize(ep_spread_5y, 2, 98)
+    ep_spread_current = _winsorize(ep_spread_current, 2, 98)
 
     n = len(universe)
 
@@ -156,56 +195,80 @@ def compute_universe_scores() -> dict[str, FactorScores]:
 
         value_raw.append(sum(signals) / len(signals) if signals else 0.0)
 
-    # QUALITY FACTOR: higher margin, low dilution, earnings exist
+    # QUALITY FACTOR: Mauboussin Economic Profit — the through-cycle ROIC-WACC
+    # spread is the #1 signal. Sustainability (is today's ROIC consistent with
+    # the 5Y average?) matters almost as much. Margins, ROE and buybacks are
+    # secondary quality signals.
     quality_raw: list[float] = []
     for i in range(n):
         signals = []
+
+        # PRIMARY: 5Y through-cycle ROIC - WACC spread (the EP rate)
+        s5 = ep_spread_5y[i]
+        if s5 is not None:
+            signals.append(s5 * 1.5)  # heavy weight — this is the core EP signal
+
+        # Current spread (single-year, noisier) as a confirmation signal
+        sc_curr = ep_spread_current[i]
+        if sc_curr is not None:
+            signals.append(sc_curr * 0.5)
+
+        # Sustainability: penalize if current ROIC is far from 5Y average.
+        # We want ratio ≈ 1.0; big deviations imply one-off effects or fade.
+        sus = ep_sustainability[i]
+        if sus is not None and sus > 0:
+            # |log(sus)| is 0 when sus=1, grows symmetrically in both directions
+            deviation = abs(math.log(sus)) if sus > 0 else 1.0
+            signals.append(-deviation * 10)  # penalty scaled so |log|=1 → -10
+
+        roe = roes[i]
+        if roe is not None:
+            signals.append(roe * 0.3)
+
         margin = profit_margins[i]
         if margin is not None:
-            signals.append(margin)
+            signals.append(margin * 0.5)
 
         sc = share_changes[i]
         if sc is not None:
             # Negative share change = buybacks = good quality signal
-            signals.append(-sc * 5)  # Weight buybacks
+            signals.append(-sc * 5)
 
-        # Having positive earnings is a quality signal
+        # Having positive earnings is a baseline quality signal
         pe = pe_ratios[i]
         if pe is not None and pe > 0:
-            signals.append(10)  # Profitable
+            signals.append(10)
         elif pe is not None and pe < 0:
-            signals.append(-10)  # Unprofitable
+            signals.append(-10)
 
         quality_raw.append(sum(signals) / len(signals) if signals else 0.0)
 
-    # MOMENTUM FACTOR: 3M and 1Y returns, momentum acceleration
+    # MOMENTUM FACTOR: price vs 200-day moving average (trend-following)
     momentum_raw: list[float] = []
     for i in range(n):
-        signals = []
-        p3m = price_3m[i]
-        p1y = price_1y[i]
+        m = ma_momentum[i]
+        # Positive = price above MA200 (uptrend); negative = downtrend
+        momentum_raw.append(m if m is not None else 0.0)
 
-        if p3m is not None:
-            signals.append(p3m)
-        if p1y is not None:
-            signals.append(p1y * 0.5)  # Longer-term momentum, lower weight
-
-        # Momentum acceleration: 3M momentum vs what 1Y implies
-        if p3m is not None and p1y is not None and p1y != 0:
-            # If 3M return is stronger than its proportional share of 1Y, accelerating
-            implied_3m = p1y * 0.25  # 3 months = 25% of a year
-            acceleration = p3m - implied_3m
-            signals.append(acceleration * 0.3)
-
-        momentum_raw.append(sum(signals) / len(signals) if signals else 0.0)
-
-    # GROWTH FACTOR: earnings growth, PEG efficiency
+    # GROWTH FACTOR: earnings growth 3Y, EBIT growth, FCF growth, equity growth, PEG
     growth_raw: list[float] = []
     for i in range(n):
         signals = []
         eg = earnings_growth[i]
         if eg is not None:
             signals.append(eg)
+
+        ebit = ebit_growth[i]
+        if ebit is not None:
+            signals.append(ebit * 0.5)
+
+        fcf = fcf_growth[i]
+        if fcf is not None:
+            signals.append(fcf * 0.5)
+
+        eq = equity_growth[i]
+        if eq is not None:
+            signals.append(eq * 0.5)
 
         peg = peg_ratios[i]
         if peg is not None and 0 < peg < 10:
@@ -227,11 +290,30 @@ def compute_universe_scores() -> dict[str, FactorScores]:
             if stretch > 0:
                 signals.append(stretch)
 
-        # Momentum decay (strong 1Y but weak/negative 3M = losing steam)
-        p3m = price_3m[i]
-        p1y = price_1y[i]
-        if p3m is not None and p1y is not None and p1y > 20 and p3m < 0:
-            signals.append(abs(p3m))  # Bigger recent decline = more risk
+        # Leverage risk: high net debt / EBITDA
+        nd = net_debt_ebitda[i]
+        if nd is not None and nd > 2:
+            signals.append(nd * 10)  # 3x leverage → 30 risk points
+
+        # VALUE DESTROYER penalty: the Mauboussin warning.
+        # A company growing fast with ROIC below WACC is destroying value
+        # with every dollar reinvested. This is the most dangerous profile.
+        if ep_quadrants[i] == "value_destroyer":
+            signals.append(40)  # heavy risk penalty
+        # Negative spread (even without growth) is a persistent red flag.
+        s5 = ep_spread_5y[i]
+        if s5 is not None and s5 < 0:
+            signals.append(abs(s5) * 2)
+
+        # ROIC fade risk: current ROIC far below 5Y avg = business eroding
+        sus = ep_sustainability[i]
+        if sus is not None and 0 < sus < 0.7:
+            signals.append((0.7 - sus) * 50)  # 0.5 → +10, 0.3 → +20
+
+        # Price below 200d MA = downtrend risk
+        m = ma_momentum[i]
+        if m is not None and m < -10:
+            signals.append(abs(m))
 
         # Dilution risk
         sc = share_changes[i]

@@ -18,12 +18,20 @@ from services.ai_analysis_service import (
     generate_analysis,
     generate_macro_analysis,
     generate_stock_analyses,
+    summarize_company_filings,
+    save_edgar_analysis,
+    list_saved_edgar_analyses,
+    load_edgar_analysis,
+    delete_edgar_analysis,
+    generate_macro_aligned_analysis,
 )
 from services.web_research_service import research_company
 from services.leading_indicators_service import get_leading_indicators
 from services.correlation_service import get_correlation_matrix
 from services.capital_flow_service import get_capital_flows
 from services.cycle_service import get_cycle_analysis
+from services.quality_spread_service import get_quality_spread
+from services.net_liquidity_service import get_net_liquidity
 from services.quant_scoring_service import (
     get_scores_for_stocks,
     compute_portfolio_risk,
@@ -123,6 +131,16 @@ async def cycles():
     return await get_cycle_analysis()
 
 
+@router.get("/quality-spread")
+async def quality_spread():
+    return await get_quality_spread()
+
+
+@router.get("/net-liquidity")
+async def net_liquidity():
+    return await get_net_liquidity()
+
+
 class AnalysisRequest(BaseModel):
     stock_ids: list[str] = []
 
@@ -138,6 +156,58 @@ class ResearchRequest(BaseModel):
 @router.post("/research")
 async def research(body: ResearchRequest):
     return await research_company(body.company)
+
+
+class EdgarRequest(BaseModel):
+    company: str
+
+
+@router.post("/edgar/analyze")
+async def edgar_analyze(body: EdgarRequest):
+    """Deep SEC EDGAR analysis: fetch last 4 10-Qs + annual 10-K, summarize each, synthesize trends."""
+    return await summarize_company_filings(body.company)
+
+
+@router.post("/edgar/save")
+async def edgar_save(body: EdgarRequest):
+    """Run EDGAR analysis and save to disk for later cross-reference."""
+    result = await summarize_company_filings(body.company)
+    if result.get("error"):
+        return result
+    save_result = save_edgar_analysis(result)
+    return {**result, **save_result}
+
+
+@router.get("/edgar/saved")
+async def edgar_saved():
+    """List all saved EDGAR analyses."""
+    return {"analyses": list_saved_edgar_analyses()}
+
+
+@router.get("/edgar/saved/{company}")
+async def edgar_saved_detail(company: str):
+    """Load a specific saved EDGAR analysis."""
+    data = load_edgar_analysis(company)
+    if not data:
+        return {"error": f"No saved analysis found for '{company}'."}
+    return data
+
+
+@router.delete("/edgar/saved/{company}")
+async def edgar_saved_delete(company: str):
+    """Delete a saved EDGAR analysis."""
+    deleted = delete_edgar_analysis(company)
+    return {"deleted": deleted, "company": company}
+
+
+class MacroAlignedRequest(BaseModel):
+    companies: list[str] | None = None
+
+
+@router.post("/analysis/macro-aligned")
+async def macro_aligned(body: MacroAlignedRequest = MacroAlignedRequest()):
+    """Cross-reference saved SEC analyses with current macro environment."""
+    return await generate_macro_aligned_analysis(body.companies)
 
 
 # Split endpoints
