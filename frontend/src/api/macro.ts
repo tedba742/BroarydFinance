@@ -544,6 +544,259 @@ export function useRecessionWatch() {
   });
 }
 
+// Commodity Shortage Monitor
+export interface ShortageComm {
+  price: number | null;
+  change_1d: number | null;
+  change_1w: number | null;
+  change_1m: number | null;
+  change_3m: number | null;
+  volatility: number | null;
+  trend_slope: number | null;
+  signal: string;
+  history: { date: string; value: number }[];
+}
+
+export interface CommodityShortageData {
+  commodities: Record<string, ShortageComm>;
+  copper_gold_ratio: { ratio: number | null; signal: string; copper_price: number | null; gold_price: number | null };
+  baltic_dry: { value: number | null; signal: string; change_1m: number | null; history: { date: string; value: number }[] } | null;
+  crb_index: { value: number | null; signal: string; change_1m: number | null; change_3m: number | null; history: { date: string; value: number }[] } | null;
+  shortage_score: number;
+  shortage_signal: string;
+  description: string;
+}
+
+export function useCommodityShortage() {
+  return useQuery<CommodityShortageData>({
+    queryKey: ["commodity-shortage"],
+    queryFn: () => apiFetch<CommodityShortageData>("/api/commodity-shortage"),
+  });
+}
+
+// EU / Global Economic Sentiment (OECD CLI + ZEW)
+export interface CLIEntry {
+  cli: number | null;
+  cli_prev: number | null;
+  trend: string;
+  history: { date: string; value: number }[];
+}
+
+export interface EUSentimentData {
+  indicators: Record<string, CLIEntry>;
+  zew_eurozone: { value: number | null; prev: number | null; signal: string; history: { date: string; value: number }[] } | null;
+  aggregate_signal: string;
+  description: string;
+}
+
+export function useEUSentiment() {
+  return useQuery<EUSentimentData>({
+    queryKey: ["eu-sentiment"],
+    queryFn: () => apiFetch<EUSentimentData>("/api/eu-sentiment"),
+  });
+}
+
+// Nordic Macro (Sweden + Norway)
+export interface NordicIndicator {
+  value: number | null;
+  yoy_pct?: number | null;
+  signal: string;
+  history?: { date: string; value: number }[];
+}
+
+export interface NordicMacroData {
+  sweden: Record<string, NordicIndicator>;
+  norway: Record<string, NordicIndicator>;
+  nordic_outlook: string;
+  description: string;
+}
+
+export function useNordicMacro() {
+  return useQuery<NordicMacroData>({
+    queryKey: ["nordic-macro"],
+    queryFn: () => apiFetch<NordicMacroData>("/api/nordic-macro"),
+  });
+}
+
+// Housing Starts
+export interface HousingEntry {
+  value: number | null;
+  yoy_pct: number | null;
+  mom_pct?: number | null;
+  signal: string;
+  description?: string;
+  history: { date: string; value: number }[];
+}
+
+export interface HousingStartsData {
+  housing_starts: HousingEntry;
+  single_family: HousingEntry;
+  starts_to_permits_ratio: number | null;
+  description: string;
+}
+
+export function useHousingStarts() {
+  return useQuery<HousingStartsData>({
+    queryKey: ["housing-starts"],
+    queryFn: () => apiFetch<HousingStartsData>("/api/housing-starts"),
+  });
+}
+
+// Money Velocity (M2V)
+export interface MoneyVelocityData {
+  velocity: number | null;
+  prev_quarter: number | null;
+  change_qoq: number | null;
+  change_yoy: number | null;
+  signal: string;
+  trend: string;
+  description: string;
+  history: { date: string; value: number }[];
+  m2_growth_adjusted: string;
+}
+
+export function useMoneyVelocity() {
+  return useQuery<MoneyVelocityData>({
+    queryKey: ["money-velocity"],
+    queryFn: () => apiFetch<MoneyVelocityData>("/api/money-velocity"),
+  });
+}
+
+// Financial Conditions (NFCI + STLFSI2)
+export interface NFCIEntry {
+  value: number | null;
+  date: string | null;
+  signal: string;
+  change_1m: number | null;
+  change_3m: number | null;
+  change_1y: number | null;
+  history: { date: string; value: number }[];
+}
+
+export interface STLFSIEntry {
+  value: number | null;
+  date: string | null;
+  signal: string;
+  history: { date: string; value: number }[];
+}
+
+export interface FinancialConditionsData {
+  nfci: NFCIEntry;
+  sub_indices: { credit: number | null; risk: number | null; leverage: number | null };
+  stlfsi: STLFSIEntry;
+  description: string;
+}
+
+export function useFinancialConditions() {
+  return useQuery<FinancialConditionsData>({
+    queryKey: ["financial-conditions"],
+    queryFn: () => apiFetch<FinancialConditionsData>("/api/financial-conditions"),
+  });
+}
+
+// VIX Term Structure
+export interface VIXCurvePoint {
+  tenor: string;
+  value: number | null;
+}
+
+export interface VIXTermStructureData {
+  spot: number | null;
+  vix_9d: number | null;
+  vix_3m: number | null;
+  vix_6m: number | null;
+  vix_1y: number | null;
+  ratio_spot_3m: number | null;
+  structure: string;
+  percentile: number | null;
+  curve: VIXCurvePoint[];
+  spot_history: number[];
+  description: string;
+}
+
+export function useVIXTermStructure() {
+  return useQuery<VIXTermStructureData>({
+    queryKey: ["vix-term-structure"],
+    queryFn: () => apiFetch<VIXTermStructureData>("/api/vix-term-structure"),
+  });
+}
+
+// Credit Excess (CCC-BB)
+export interface CreditExcessData {
+  ccc_spread: number | null;
+  b_spread: number | null;
+  bb_spread: number | null;
+  hy_total_spread: number | null;
+  ccc_bb_differential: number | null;
+  percentile: number | null;
+  signal: string;
+  date: string | null;
+  ccc_history: { date: string; value: number }[];
+  diff_history: { date: string; value: number }[];
+  description: string;
+}
+
+export function useCreditExcess() {
+  return useQuery<CreditExcessData>({
+    queryKey: ["credit-excess"],
+    queryFn: () => apiFetch<CreditExcessData>("/api/credit-excess"),
+  });
+}
+
+// Market Temperature (Howard Marks composite)
+export interface TempComponent {
+  name: string;
+  score: number;
+  reason: string;
+  value: number | null;
+}
+
+export interface MarketTemperatureData {
+  score: number;
+  max_score: number;
+  min_score: number;
+  temperature: string;
+  description: string;
+  components: TempComponent[];
+  n_components: number;
+}
+
+export function useMarketTemperature() {
+  return useQuery<MarketTemperatureData>({
+    queryKey: ["market-temperature"],
+    queryFn: () => apiFetch<MarketTemperatureData>("/api/market-temperature"),
+  });
+}
+
+// Oil Futures Curve
+export interface OilFuturesContract {
+  label: string;
+  ticker: string;
+  price: number | null;
+}
+
+export interface OilFuturesCurve {
+  contracts: OilFuturesContract[];
+  front_price: number | null;
+  structure: string;
+  spread: number | null;
+  spread_pct: number | null;
+}
+
+export interface OilFuturesData {
+  wti: OilFuturesCurve;
+  brent: OilFuturesCurve;
+  wti_brent_spread: number | null;
+  description: string;
+}
+
+export function useOilFutures() {
+  return useQuery<OilFuturesData>({
+    queryKey: ["oil-futures"],
+    queryFn: () => apiFetch<OilFuturesData>("/api/oil-futures"),
+  });
+}
+
 // AI Analysis — Macro
 export interface MacroAnalysisData {
   analysis: string | null;
@@ -614,15 +867,59 @@ export interface StockAnalysisResult {
   competitive_moat?: string;
   catalyst_timeline?: string;
   cross_source_contradictions?: string;
-  verdict?: string;
-  conviction?: string;
+  peer_relative?: string;
+  verdict?: "BUY" | "HOLD" | "AVOID" | string;
+  conviction?: "LOW" | "MEDIUM" | "HIGH" | string;
   verdict_reasoning?: string;
+  regime_tag?: string;
   quant_scores?: QuantScores;
   price_stats?: PriceStats;
   edgar_filings?: EdgarFilingsAttached;
   sources?: string[];
+  valuation_math?: ValuationMath;
+  peers?: PeerCompany[];
   raw_analysis?: string;
   parse_error?: boolean;
+  _critique?: {
+    unsupported_claims?: string[];
+    math_errors?: string[];
+    revised?: boolean;
+  };
+}
+
+export interface ValuationMathScenario {
+  eps: number;
+  pe: number;
+  fair_value: number;
+  return_pct: number;
+}
+
+export interface ValuationMath {
+  available?: boolean;
+  eps_ttm?: number;
+  reverse_dcf_implied_growth_pct?: number;
+  reverse_dcf_required_return_pct?: number;
+  scenarios?: {
+    bear?: ValuationMathScenario;
+    base?: ValuationMathScenario;
+    bull?: ValuationMathScenario;
+  };
+  probabilities?: { bear: number; base: number; bull: number };
+  expected_value?: number;
+  expected_return_pct?: number;
+  margin_of_safety_vs_base_pct?: number;
+}
+
+export interface PeerCompany {
+  id?: string;
+  name?: string;
+  pe_ratio?: number | null;
+  pe_3y_avg?: number | null;
+  roic?: number | null;
+  roic_5y_avg?: number | null;
+  earnings_growth_3y?: number | null;
+  net_debt_ebitda?: number | null;
+  dividend_yield?: number | null;
 }
 
 // EDGAR filing analysis

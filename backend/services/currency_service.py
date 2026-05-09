@@ -5,12 +5,10 @@ No API key required.
 import asyncio
 
 import httpx
-from cachetools import TTLCache
 
 from config import settings
-from services.yahoo_limiter import HEADERS as YAHOO_HEADERS
-
-_cache: TTLCache = TTLCache(maxsize=32, ttl=settings.cache_ttl_quotes)
+from services._cache import cached
+from services._http import YAHOO_HEADERS, get_client
 
 FX_PAIRS = [
     {"pair": "EUR/USD", "yahoo": "EURUSD=X", "flag": "🇪🇺"},
@@ -25,7 +23,7 @@ async def _fetch_fx(yahoo_symbol: str, client: httpx.AsyncClient) -> dict:
     """Fetch FX pair from Yahoo Finance chart API."""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yahoo_symbol}?range=1mo&interval=1d"
     try:
-        r = await client.get(url, timeout=10.0)
+        r = await client.get(url)
         if r.status_code != 200:
             return {}
         data = r.json()
@@ -50,13 +48,10 @@ def _close_n_ago(closes: list[float], n: int) -> float | None:
     return closes[-(n + 1)]
 
 
+@cached(ttl=settings.cache_ttl_quotes, maxsize=4)
 async def get_all_currencies() -> list[dict]:
     """Fetch all FX pairs with 1D/1W/1M changes."""
-    cache_key = "fx_all"
-    if cache_key in _cache:
-        return _cache[cache_key]
-
-    async with httpx.AsyncClient(headers=YAHOO_HEADERS) as client:
+    async with get_client(headers=YAHOO_HEADERS, timeout=settings.http_timeout_fast) as client:
         raw = await asyncio.gather(*[_fetch_fx(p["yahoo"], client) for p in FX_PAIRS])
 
     results = []
@@ -76,5 +71,4 @@ async def get_all_currencies() -> list[dict]:
             "change_1m": _pct(rate, month_ref),
         })
 
-    _cache[cache_key] = results
     return results

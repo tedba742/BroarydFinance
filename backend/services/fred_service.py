@@ -8,15 +8,12 @@ import asyncio
 import io
 from datetime import datetime, timedelta
 
-import httpx
 import pandas as pd
-from cachetools import TTLCache
 
+from services._cache import cached
+from services._http import fetch_with_retry, get_client
 from config import settings
 
-_cache: TTLCache = TTLCache(maxsize=64, ttl=settings.cache_ttl_fundamentals)
-
-# CSV column names → our series keys
 CSV_COL_MAP = {
     "1 Mo":   "US_1M",
     "2 Mo":   "US_2M",
@@ -45,12 +42,9 @@ def _treasury_csv_url(year: int, month: int) -> str:
 async def _fetch_treasury_month(year: int, month: int) -> pd.DataFrame:
     """Fetch one month of Treasury yield curve data from the CSV API."""
     url = _treasury_csv_url(year, month)
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(url)
-            if resp.status_code != 200:
-                return pd.DataFrame()
-    except Exception:
+    async with get_client() as client:
+        resp = await fetch_with_retry(client, url)
+    if resp is None or resp.status_code != 200:
         return pd.DataFrame()
 
     try:
@@ -58,21 +52,13 @@ async def _fetch_treasury_month(year: int, month: int) -> pd.DataFrame:
         if df.empty or "Date" not in df.columns:
             return pd.DataFrame()
 
-        # Rename columns to our keys
-        rename = {}
-        for csv_col, key in CSV_COL_MAP.items():
-            if csv_col in df.columns:
-                rename[csv_col] = key
+        rename = {csv_col: key for csv_col, key in CSV_COL_MAP.items() if csv_col in df.columns}
         df = df.rename(columns=rename)
 
-        # Parse date and set as index
         df["date"] = pd.to_datetime(df["Date"], format="%m/%d/%Y")
         df = df.drop(columns=["Date"])
-        # Drop any columns we didn't map
         keep = [c for c in df.columns if c.startswith("US_") or c == "date"]
-        df = df[keep]
-        df = df.set_index("date").sort_index()
-        # Convert to float
+        df = df[keep].set_index("date").sort_index()
         for col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
         return df
@@ -80,12 +66,9 @@ async def _fetch_treasury_month(year: int, month: int) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+@cached(ttl=settings.cache_ttl_fundamentals, maxsize=64)
 async def _fetch_treasury_range(days: int = 380) -> pd.DataFrame:
     """Fetch Treasury yield data for the last N days across multiple months."""
-    cache_key = f"treasury_range:{days}"
-    if cache_key in _cache:
-        return _cache[cache_key]
-
     today = datetime.today()
     months_needed = set()
     for d in range(0, days + 40, 28):
@@ -102,9 +85,7 @@ async def _fetch_treasury_range(days: int = 380) -> pd.DataFrame:
     df = pd.concat(frames).sort_index()
     df = df[~df.index.duplicated(keep="last")]
     cutoff = today - timedelta(days=days)
-    df = df[df.index >= pd.Timestamp(cutoff)]
-    _cache[cache_key] = df
-    return df
+    return df[df.index >= pd.Timestamp(cutoff)]
 
 
 async def get_yield_series(series_key: str, days: int = 380) -> pd.Series:

@@ -346,3 +346,119 @@
   color: var(--text-muted);
   text-transform: uppercase;
 }
+
+/* Oil Futures Table */
+/* Market Temperature */
+.temp-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.temp-bar__track {
+  flex: 1;
+}
+
+.temp-bar__labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+
+.temp-bar__rail {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(to right, #2196f3, #4caf50, #ffeb3b, #ff9800, #f44336);
+  opacity: 0.7;
+}
+
+.temp-bar__marker {
+  position: absolute;
+  top: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--bg-card);
+  transform: translateX(-50%);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.temp-bar__score {
+  font-size: 28px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  min-width: 48px;
+  text-align: right;
+}
+
+.temp-components {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.temp-component {
+  padding: 10px 14px;
+  background: var(--bg-primary);
+  border-radius: 8px;
+}
+
+.temp-component__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 2px;
+}
+
+.temp-component__name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.temp-component__score {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.temp-component__reason {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Oil Futures Table */
+.oil-futures-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.oil-futures-table th {
+  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.oil-futures-table td {
+  padding: 5px 10px;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-light, rgba(255, 255, 255, 0.04));
+}
+
+.oil-futures-table tr:hover td {
+  background: var(--bg-primary);
+}

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from routers import bonds, indices, erp, stocks, yield_curve, macro
+from routers import bonds, indices, erp, stocks, yield_curve, macro, insurance
 from services.riksbank_service import warm_cache
 
 
@@ -29,6 +29,7 @@ app.include_router(erp.router, prefix="/api")
 app.include_router(stocks.router, prefix="/api")
 app.include_router(yield_curve.router, prefix="/api")
 app.include_router(macro.router, prefix="/api")
+app.include_router(insurance.router, prefix="/api")
 
 
 @app.get("/health")

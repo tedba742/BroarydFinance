@@ -7,6 +7,7 @@ const links = [
   { to: "/erp",       label: "ERP Signals", icon: "◈" },
   { to: "/stocks",    label: "Stocks", icon: "↗" },
   { to: "/macro",     label: "Macro", icon: "◉" },
+  { to: "/insurance", label: "Insurance", icon: "⊕" },
   { to: "/analysis",  label: "AI Analysis", icon: "⚡" },
 ];
 

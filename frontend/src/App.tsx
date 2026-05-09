@@ -8,6 +8,7 @@ import BondsPage from "./pages/BondsPage";
 import ERPPage from "./pages/ERPPage";
 import StockPage from "./pages/StockPage";
 import MacroPage from "./pages/MacroPage";
+import InsurancePage from "./pages/InsurancePage";
 import AnalysisPage from "./pages/AnalysisPage";
 
 export default function App() {
@@ -22,6 +23,7 @@ export default function App() {
             <Route path="/erp" element={<ERPPage />} />
             <Route path="/stocks" element={<StockPage />} />
             <Route path="/macro" element={<MacroPage />} />
+            <Route path="/insurance" element={<InsurancePage />} />
             <Route path="/analysis" element={<AnalysisPage />} />
           </Routes>
         </AppShell>

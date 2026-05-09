@@ -12,6 +12,7 @@ import type {
   PriceStats,
 } from "../api/macro";
 import { BASE } from "../api/queryClient";
+import MacroAnalysisPanel from "../components/analysis/MacroAnalysisPanel";
 import SectionHeader from "../components/shared/SectionHeader";
 import LoadingSpinner from "../components/shared/LoadingSpinner";
 import ErrorBanner from "../components/shared/ErrorBanner";
@@ -278,15 +279,12 @@ export default function AnalysisPage() {
 
         {/* Macro results */}
         {macroData?.analysis && (
-          <div className="analysis-result">
-            <h2 className="analysis-result__title">Macro Analysis</h2>
-            <div
-              className="analysis-content"
-              dangerouslySetInnerHTML={{
-                __html: markdownToHtml(macroData.analysis),
-              }}
-            />
-          </div>
+          <MacroAnalysisPanel
+            analysis={macroData.analysis}
+            model={macroData.model}
+            date={macroData.date}
+            snapshot={macroData.snapshot}
+          />
         )}
 
         {/* Portfolio risk panel */}
@@ -304,13 +302,6 @@ export default function AnalysisPage() {
           </div>
         )}
 
-        {/* Raw snapshot */}
-        {macroData?.snapshot && (
-          <details className="analysis-snapshot">
-            <summary>View raw macro data sent to AI</summary>
-            <pre className="analysis-snapshot__pre">{macroData.snapshot}</pre>
-          </details>
-        )}
       </section>
 
       {/* ---- EDGAR Deep-Dive Section ---- */}

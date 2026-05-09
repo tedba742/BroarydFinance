@@ -1,0 +1,301 @@
+/* ---------------------------------------------------- */
+/* Macro Analysis Panel                                  */
+/* ---------------------------------------------------- */
+
+.macro-analysis {
+  margin-bottom: 24px;
+}
+
+.macro-analysis__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--border);
+}
+
+.macro-analysis__title {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+
+.macro-analysis__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.macro-analysis__model {
+  padding: 2px 10px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-family: monospace;
+  font-size: 11px;
+}
+
+.macro-analysis__date {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------- */
+/* Quick-read summary strip                              */
+/* ---------------------------------------------------- */
+
+.macro-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.macro-quick {
+  padding: 14px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--quick-color, #64748b);
+  border-radius: var(--radius);
+}
+
+.macro-quick__label {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--quick-color, #64748b);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+
+.macro-quick__text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.macro-quick__bullets {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.macro-quick__bullets li {
+  margin-bottom: 2px;
+}
+
+/* ---------------------------------------------------- */
+/* Section cards                                         */
+/* ---------------------------------------------------- */
+
+.macro-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.macro-section {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--section-color, #64748b);
+  border-radius: var(--radius);
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+
+.macro-section:hover {
+  border-color: color-mix(in srgb, var(--section-color, #64748b) 40%, var(--border));
+}
+
+.macro-section--priority {
+  border-width: 1px 1px 1px 4px;
+  background: color-mix(in srgb, var(--section-color, #64748b) 3%, var(--bg-card));
+}
+
+.macro-section__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 18px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-primary);
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.macro-section__header:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.macro-section__icon {
+  font-size: 14px;
+  color: var(--section-color, #64748b);
+  min-width: 18px;
+  text-align: center;
+}
+
+.macro-section__num {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--section-color, #64748b);
+  background: color-mix(in srgb, var(--section-color, #64748b) 12%, transparent);
+  padding: 1px 7px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.macro-section__title {
+  font-size: 14px;
+  font-weight: 700;
+  flex: 1;
+  letter-spacing: -0.01em;
+}
+
+.macro-section__chevron {
+  font-size: 12px;
+  color: var(--text-muted);
+  transition: transform 0.15s;
+}
+
+/* Body content */
+.macro-section__body {
+  padding: 0 20px 18px 48px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.macro-section__p {
+  margin: 0 0 10px 0;
+}
+
+.macro-section__subhead {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 14px 0 6px 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.macro-section__ul {
+  margin: 0 0 10px 0;
+  padding-left: 18px;
+}
+
+.macro-section__li {
+  margin-bottom: 4px;
+  line-height: 1.6;
+}
+
+.macro-section__body strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.macro-section__body em {
+  color: var(--text-primary);
+  font-style: italic;
+}
+
+/* ---------------------------------------------------- */
+/* Highlighted values                                    */
+/* ---------------------------------------------------- */
+
+.macro-hl {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.macro-hl--num {
+  color: var(--accent-blue, #3b82f6);
+}
+
+.macro-hl--bull {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.08);
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 0.9em;
+  letter-spacing: 0.03em;
+}
+
+.macro-hl--bear {
+  color: #dc2626;
+  background: rgba(239, 68, 68, 0.08);
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 0.9em;
+  letter-spacing: 0.03em;
+}
+
+.macro-hl--neutral {
+  color: #d97706;
+  background: rgba(245, 158, 11, 0.08);
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 0.9em;
+}
+
+/* ---------------------------------------------------- */
+/* Raw snapshot                                          */
+/* ---------------------------------------------------- */
+
+.macro-analysis__snapshot {
+  margin-top: 16px;
+}
+
+.macro-analysis__snapshot summary {
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 8px 0;
+}
+
+.macro-analysis__snapshot summary:hover {
+  color: var(--accent-blue);
+}
+
+.macro-analysis__snapshot-pre {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  margin-top: 8px;
+}
+
+/* ---------------------------------------------------- */
+/* Responsive                                            */
+/* ---------------------------------------------------- */
+
+@media (max-width: 768px) {
+  .macro-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .macro-section__body {
+    padding-left: 20px;
+  }
+
+  .macro-analysis__header {
+    flex-direction: column;
+    gap: 8px;
+  }
+}

@@ -24,6 +24,7 @@ from services.ai_analysis_service import (
     load_edgar_analysis,
     delete_edgar_analysis,
     generate_macro_aligned_analysis,
+    read_verdict_log,
 )
 from services.web_research_service import research_company
 from services.leading_indicators_service import get_leading_indicators
@@ -33,6 +34,16 @@ from services.cycle_service import get_cycle_analysis
 from services.quality_spread_service import get_quality_spread
 from services.net_liquidity_service import get_net_liquidity
 from services.recession_watch_service import get_recession_watch
+from services.commodity_shortage_service import get_commodity_shortage
+from services.eu_sentiment_service import get_eu_sentiment
+from services.swedish_tendency_service import get_nordic_macro
+from services.housing_starts_service import get_housing_starts
+from services.money_velocity_service import get_money_velocity
+from services.oil_futures_service import get_oil_futures
+from services.financial_conditions_service import get_financial_conditions
+from services.vix_term_structure_service import get_vix_term_structure
+from services.credit_excess_service import get_credit_excess
+from services.market_temperature_service import get_market_temperature
 from services.quant_scoring_service import (
     get_scores_for_stocks,
     compute_portfolio_risk,
@@ -147,6 +158,56 @@ async def recession_watch():
     return await get_recession_watch()
 
 
+@router.get("/commodity-shortage")
+async def commodity_shortage():
+    return await get_commodity_shortage()
+
+
+@router.get("/eu-sentiment")
+async def eu_sentiment():
+    return await get_eu_sentiment()
+
+
+@router.get("/nordic-macro")
+async def nordic_macro():
+    return await get_nordic_macro()
+
+
+@router.get("/housing-starts")
+async def housing_starts():
+    return await get_housing_starts()
+
+
+@router.get("/money-velocity")
+async def money_velocity():
+    return await get_money_velocity()
+
+
+@router.get("/oil-futures")
+async def oil_futures():
+    return await get_oil_futures()
+
+
+@router.get("/financial-conditions")
+async def financial_conditions():
+    return await get_financial_conditions()
+
+
+@router.get("/vix-term-structure")
+async def vix_term_structure():
+    return await get_vix_term_structure()
+
+
+@router.get("/credit-excess")
+async def credit_excess():
+    return await get_credit_excess()
+
+
+@router.get("/market-temperature")
+async def market_temperature():
+    return await get_market_temperature()
+
+
 class AnalysisRequest(BaseModel):
     stock_ids: list[str] = []
 
@@ -240,6 +301,13 @@ async def quant_scores(body: StockAnalysisRequest):
 async def quant_portfolio(body: StockAnalysisRequest):
     """Portfolio-level risk analysis: factor exposures, concentration, tilts."""
     return compute_portfolio_risk(body.stock_ids)
+
+
+# Verdict log — persisted record of every BUY/HOLD/AVOID call for later grading.
+@router.get("/analysis/verdict-log")
+async def verdict_log(limit: int = 500):
+    """Return the most recent verdict-log entries (JSONL persisted on disk)."""
+    return {"entries": read_verdict_log(limit=limit)}
 
 
 # Combined (backward compatible)

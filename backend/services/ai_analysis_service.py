@@ -46,6 +46,11 @@ from services.correlation_service import get_correlation_matrix
 from services.capital_flow_service import get_capital_flows
 from services.cycle_service import get_cycle_analysis
 from services.recession_watch_service import get_recession_watch
+from services.commodity_shortage_service import get_commodity_shortage
+from services.eu_sentiment_service import get_eu_sentiment
+from services.swedish_tendency_service import get_nordic_macro
+from services.housing_starts_service import get_housing_starts
+from services.money_velocity_service import get_money_velocity
 from services.edgar_service import get_company_filings
 from services.price_history_service import get_price_history, resolve_ticker
 
@@ -71,19 +76,25 @@ def _load_investment_principles() -> str:
 # ---------------------------------------------------------------------------
 
 async def _ollama_call(prompt: str, *, num_predict: int = 4096, temperature: float = 0.3,
-                       timeout: float = 180.0, num_ctx: int = 32768) -> str:
+                       timeout: float = 180.0, num_ctx: int = 32768,
+                       json_schema: dict | None = None) -> str:
+    """Call Ollama. If json_schema is supplied, the model is constrained to emit
+    JSON matching the schema (Ollama 0.5+ structured outputs)."""
+    payload: dict = {
+        "model": settings.ollama_model,
+        "prompt": prompt,
+        "stream": False,
+        "options": {
+            "temperature": temperature,
+            "num_predict": num_predict,
+            "num_ctx": num_ctx,
+        },
+    }
+    if json_schema is not None:
+        payload["format"] = json_schema
     try:
         async with httpx.AsyncClient(timeout=timeout) as c:
-            r = await c.post(OLLAMA_URL, json={
-                "model": settings.ollama_model,
-                "prompt": prompt,
-                "stream": False,
-                "options": {
-                    "temperature": temperature,
-                    "num_predict": num_predict,
-                    "num_ctx": num_ctx,
-                },
-            })
+            r = await c.post(OLLAMA_URL, json=payload)
             if r.status_code != 200:
                 logger.error("Ollama returned %d", r.status_code)
                 return ""
@@ -99,6 +110,15 @@ async def _ollama_call(prompt: str, *, num_predict: int = 4096, temperature: flo
         return ""
 
 
+# Per-process semaphore to keep concurrent Ollama calls in check (one local GPU).
+_OLLAMA_SEM = asyncio.Semaphore(2)
+
+
+async def _ollama_call_bounded(prompt: str, **kwargs) -> str:
+    async with _OLLAMA_SEM:
+        return await _ollama_call(prompt, **kwargs)
+
+
 # ---------------------------------------------------------------------------
 # Macro snapshot
 # ---------------------------------------------------------------------------
@@ -109,6 +129,7 @@ async def _gather_macro_snapshot() -> str:
             regime, cape, buffett, fed, cb, md, m2, dxy,
             sent, credit, comm, fx, infl, labor, bonds,
             erp_result, leading, corr, flows, cycles, recession,
+            comm_shortage, eu_sent, nordic, housing, m2v,
         ) = await asyncio.gather(
             get_regime(), get_cape(), get_buffett_indicator(), get_fed_funds(),
             get_central_banks(), get_margin_debt(), get_m2(), get_dxy(),
@@ -116,6 +137,8 @@ async def _gather_macro_snapshot() -> str:
             get_inflation(), get_labor(), get_all_bonds(), calculate_all_erp(),
             get_leading_indicators(), get_correlation_matrix(), get_capital_flows(),
             get_cycle_analysis(), get_recession_watch(),
+            get_commodity_shortage(), get_eu_sentiment(), get_nordic_macro(),
+            get_housing_starts(), get_money_velocity(),
         )
     except Exception as e:
         logger.error("Failed to gather macro data: %s", e)
@@ -317,6 +340,66 @@ async def _gather_macro_snapshot() -> str:
             f"JOLTS Quit Rate: {ri.get('quit_rate', {}).get('value')}% ({ri.get('quit_rate', {}).get('signal')})",
             f"Continuing Claims: {ri.get('continuing_claims', {}).get('value')} ({ri.get('continuing_claims', {}).get('signal')}, YoY: {ri.get('continuing_claims', {}).get('yoy_pct')}%)",
             f"Inventory/Sales Ratio: {ri.get('inventory_sales', {}).get('value')} ({ri.get('inventory_sales', {}).get('signal')})",
+        ])
+
+    # Commodity Shortage Monitor
+    if not comm_shortage.get("error"):
+        lines.extend([
+            "",
+            "## Commodity Shortage Monitor",
+            f"Shortage Score: {comm_shortage.get('shortage_score')}/10 ({comm_shortage.get('shortage_signal')})",
+            f"  {comm_shortage.get('description', '')}",
+        ])
+        for name, c in comm_shortage.get("commodities", {}).items():
+            lines.append(f"  {name.title()}: ${c.get('price')} (1M: {c.get('change_1m')}%, 3M: {c.get('change_3m')}%, vol: {c.get('volatility')}%, signal: {c.get('signal')})")
+        crb = comm_shortage.get("crb_index")
+        if crb and crb.get("value"):
+            lines.append(f"  CRB Index: {crb['value']} (1M: {crb.get('change_1m')}%, 3M: {crb.get('change_3m')}%)")
+        bdi = comm_shortage.get("baltic_dry")
+        if bdi and bdi.get("value"):
+            lines.append(f"  Baltic Dry Index: {bdi['value']} ({bdi.get('signal')}, 1M: {bdi.get('change_1m')}%)")
+
+    # EU/Global Leading Indicators (OECD CLI)
+    if not eu_sent.get("error"):
+        lines.extend(["", "## Global Leading Indicators (OECD CLI + ZEW)"])
+        lines.append(f"Aggregate: {eu_sent.get('aggregate_signal', '?')} — {eu_sent.get('description', '')}")
+        for code, entry in eu_sent.get("indicators", {}).items():
+            lines.append(f"  {code}: CLI {entry.get('cli')} ({entry.get('trend')}, prev: {entry.get('cli_prev')})")
+        zew = eu_sent.get("zew_eurozone")
+        if zew and zew.get("value") is not None:
+            lines.append(f"  ZEW Eurozone Expectations: {zew['value']} ({zew.get('signal')})")
+
+    # Nordic Macro
+    if not nordic.get("error"):
+        lines.extend(["", "## Nordic Macro"])
+        lines.append(f"Nordic Outlook: {nordic.get('nordic_outlook', '?')} — {nordic.get('description', '')}")
+        for key, ind in nordic.get("sweden", {}).items():
+            yoy_str = f", YoY: {ind.get('yoy_pct')}%" if ind.get("yoy_pct") is not None else ""
+            lines.append(f"  Sweden {key}: {ind.get('value')} ({ind.get('signal')}{yoy_str})")
+        for key, ind in nordic.get("norway", {}).items():
+            yoy_str = f", YoY: {ind.get('yoy_pct')}%" if ind.get("yoy_pct") is not None else ""
+            lines.append(f"  Norway {key}: {ind.get('value')} ({ind.get('signal')}{yoy_str})")
+
+    # Housing Starts
+    if not housing.get("error"):
+        hs = housing.get("housing_starts", {})
+        sf = housing.get("single_family", {})
+        lines.extend([
+            "",
+            "## US Housing Starts",
+            f"Total: {hs.get('value')}K ({hs.get('signal')}, YoY: {hs.get('yoy_pct')}%, MoM: {hs.get('mom_pct')}%)",
+            f"Single-Family: {sf.get('value')}K ({sf.get('signal')}, YoY: {sf.get('yoy_pct')}%)",
+            f"Starts/Permits Ratio: {housing.get('starts_to_permits_ratio')} ({'builders confident' if (housing.get('starts_to_permits_ratio') or 0) >= 1 else 'builders cautious'})",
+        ])
+
+    # Money Velocity
+    if not m2v.get("error"):
+        lines.extend([
+            "",
+            "## Money Velocity (M2V)",
+            f"Velocity: {m2v.get('velocity')} ({m2v.get('signal')}, trend: {m2v.get('trend')})",
+            f"QoQ: {m2v.get('change_qoq')}, YoY: {m2v.get('change_yoy')}",
+            f"  {m2v.get('m2_growth_adjusted', '')}",
         ])
 
     # Cross-asset correlations (15-asset universe)
@@ -565,7 +648,7 @@ Raw research data:
 
 Compressed investment brief for {company_name}:"""
 
-    result = await _ollama_call(
+    result = await _ollama_call_bounded(
         prompt, num_predict=2048, temperature=0.1, timeout=90.0, num_ctx=32768,
     )
     return result or "Research compression failed."
@@ -628,7 +711,7 @@ KEY MANAGEMENT QUOTES:
 
 Extract all data now:"""
 
-    result = await _ollama_call(
+    result = await _ollama_call_bounded(
         prompt, num_predict=2048, temperature=0.1, timeout=120.0, num_ctx=32768,
     )
     return result or ""
@@ -695,7 +778,7 @@ important trend? What would change the trajectory?
 
 Write the full trend analysis now. Be specific — every claim must cite a number from the data:"""
 
-    result = await _ollama_call(
+    result = await _ollama_call_bounded(
         prompt, num_predict=3072, temperature=0.15, timeout=120.0, num_ctx=32768,
     )
     return result or ""
@@ -1261,10 +1344,15 @@ provided below. Your task is to produce a comprehensive structured investment su
 1. **SEC EDGAR filings** — Structured data extracted from last 4 quarterly reports (10-Q) + annual \
 report (10-K), with quarterly trend analysis. THIS IS THE PRIMARY SOURCE OF TRUTH for all financial \
 numbers. Revenue, margins, EPS, cash flow, debt, and guidance come from here.
-2. Börsdata fundamentals (P/E, margins, growth, price action, market cap)
-3. Quantitative factor scores (value, quality, momentum, growth, risk — cross-sectional percentile ranks)
-4. Price & risk statistics (returns, volatility, drawdown, 52-week range)
-5. Web research across 8 dimensions: earnings calls, news, insiders, analysts, competition, alt data, sentiment, risks
+2. **Deterministic Valuation Math** — Python-computed reverse-DCF implied growth, bear/base/bull \
+scenarios, and probability-weighted expected return. THIS BLOCK IS GROUND TRUTH for any \
+arithmetic — do not contradict it; do not recompute it; cite its numbers verbatim.
+3. Börsdata fundamentals (P/E, margins, growth, price action)
+4. Quantitative factor scores (value, quality, momentum, growth, risk — cross-sectional percentile ranks)
+5. Price & risk statistics (returns, volatility, drawdown, 52-week range)
+6. **Fundamentals peer set** — three closest companies by ROIC + 3Y growth profile. Use it to \
+calibrate whether this name is cheap/expensive RELATIVE to peers, not just versus the universe.
+7. Web research across 8 dimensions: earnings calls, news, insiders, analysts, competition, alt data, sentiment, risks
 
 ## CRITICAL INSTRUCTIONS
 
@@ -1298,8 +1386,13 @@ financial momentum, competitive advantages, upcoming catalysts, valuation suppor
 financial deterioration signals, competitive threats, valuation risk, macro headwinds.",
   "key_risks": ["risk 1: [description] — severity HIGH/MEDIUM/LOW — [what SEC filings say about this]", \
 "risk 2: same format", "risk 3", "risk 4", "risk 5"],
-  "valuation_summary": "Current P/E vs 3Y avg. PEG ratio. How EPS trend from filings affects forward P/E. \
-Margin of safety calculation. What price would make this a clear buy/avoid?",
+  "valuation_summary": "Current P/E vs 3Y avg. PEG ratio. CITE the deterministic valuation math \
+verbatim: implied growth from reverse DCF, bear/base/bull fair values, probability-weighted \
+expected return, margin of safety vs base case. State at what price the stock becomes a clear \
+BUY (below bear case) or clear AVOID (above bull case). DO NOT do your own arithmetic.",
+  "peer_relative": "How does this name look against its 3 fundamentals peers (provided in the \
+data block)? Cite the peer P/E, ROIC, growth — is this stock cheaper or more expensive than \
+peers WITH SIMILAR QUALITY? Peer-relative cheapness is a stronger signal than universe-relative.",
   "economic_profit": "Mauboussin EP analysis. State the 5Y ROIC-WACC spread (pp), the quadrant \
 (Compounder/Cash Cow/Value Destroyer/Dead Money/Neutral), and the sustainability ratio. Is the \
 business genuinely creating value, or is growth masking a sub-WACC return profile? Compare \
@@ -1328,6 +1421,454 @@ reverse it. Specific downside risk and upside potential with numbers."
 Write a thorough analysis. Each field should be 3-6 detailed sentences with specific numbers."""
 
 
+# ---------------------------------------------------------------------------
+# Structured JSON schema (Ollama format param)
+# ---------------------------------------------------------------------------
+
+STOCK_ANALYSIS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "company_name": {"type": "string"},
+        "revenue_growth": {"type": "string"},
+        "margin_trends": {"type": "string"},
+        "bull_case": {"type": "string"},
+        "bear_case": {"type": "string"},
+        "key_risks": {"type": "array", "items": {"type": "string"}},
+        "valuation_summary": {"type": "string"},
+        "economic_profit": {"type": "string"},
+        "alternative_data_insights": {"type": "string"},
+        "management_tone": {"type": "string"},
+        "insider_activity": {"type": "string"},
+        "analyst_consensus": {"type": "string"},
+        "competitive_moat": {"type": "string"},
+        "catalyst_timeline": {"type": "string"},
+        "cross_source_contradictions": {"type": "string"},
+        "peer_relative": {"type": "string"},
+        "verdict": {"type": "string", "enum": ["BUY", "HOLD", "AVOID"]},
+        "conviction": {"type": "string", "enum": ["LOW", "MEDIUM", "HIGH"]},
+        "verdict_reasoning": {"type": "string"},
+    },
+    "required": [
+        "company_name", "revenue_growth", "margin_trends", "bull_case", "bear_case",
+        "key_risks", "valuation_summary", "economic_profit", "competitive_moat",
+        "verdict", "conviction", "verdict_reasoning",
+    ],
+}
+
+CRITIQUE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "unsupported_claims": {"type": "array", "items": {"type": "string"}},
+        "math_errors": {"type": "array", "items": {"type": "string"}},
+        "needs_revision": {"type": "boolean"},
+        "revised": {"type": "object"},
+    },
+    "required": ["unsupported_claims", "math_errors", "needs_revision"],
+}
+
+
+# ---------------------------------------------------------------------------
+# Regime tag builder (replaces 1-line macro brief with actionable tilts)
+# ---------------------------------------------------------------------------
+
+async def _build_regime_tag() -> dict:
+    """Derive a regime tag + sector/factor tilts from macro signals.
+
+    Returns {tag, summary, tilts} suitable for injection into the stock prompt.
+    Pure-Python rule logic — no LLM. Deterministic so the same macro state
+    always yields the same tilts.
+    """
+    try:
+        regime, cape, fed, infl = await asyncio.gather(
+            get_regime(), get_cape(), get_fed_funds(), get_inflation(),
+        )
+    except Exception:
+        return {"tag": "UNKNOWN", "summary": "Macro data unavailable.", "tilts": []}
+
+    vix = regime.get("vix") or 0
+    hy = regime.get("hy_spread") or 0
+    yc = regime.get("yield_spread")  # 2Y/10Y
+    cpi_yoy = (infl.get("cpi") or {}).get("yoy_pct") or 0
+    fed_trend = (fed.get("trend") or "").lower()
+    cape_signal = (cape.get("signal") or "").lower()
+
+    # Rule-based regime tag
+    inverted = yc is not None and yc < 0
+    high_inflation = cpi_yoy >= 4
+    cutting = "cut" in fed_trend or "ease" in fed_trend
+    hiking = "hike" in fed_trend or "tight" in fed_trend
+    risk_off = vix >= 25 or hy >= 5
+    risk_on = vix < 16 and hy < 3.5
+    rich = "expensive" in cape_signal or "overvalued" in cape_signal
+
+    if inverted and high_inflation:
+        tag = "STAGFLATION_LATE_CYCLE"
+    elif inverted and cutting:
+        tag = "RECESSION_RISK_EASING"
+    elif inverted:
+        tag = "LATE_CYCLE"
+    elif risk_off:
+        tag = "RISK_OFF"
+    elif risk_on and cutting:
+        tag = "EARLY_CYCLE_REFLATION"
+    elif risk_on and rich:
+        tag = "MELT_UP_OVERVALUED"
+    elif hiking and high_inflation:
+        tag = "MID_CYCLE_TIGHTENING"
+    else:
+        tag = "MID_CYCLE_NEUTRAL"
+
+    # Sector / factor tilts per regime
+    TILT_TABLE = {
+        "STAGFLATION_LATE_CYCLE": [
+            "Prefer pricing power & short duration cash flows; penalize rate-sensitive growth.",
+            "Favor energy, materials, defensives with proven cost pass-through.",
+            "Heavy floating-rate debt is a HARD penalty.",
+            "Long-duration unprofitable growth is a HARD avoid.",
+        ],
+        "RECESSION_RISK_EASING": [
+            "Favor quality compounders with net cash; cyclicals will base before earnings trough.",
+            "Avoid high-yield credit-sensitive names with refi walls inside 18 months.",
+            "Defensives outperform on the way down; cyclicals lead on the way out — favor those with best balance sheets.",
+        ],
+        "LATE_CYCLE": [
+            "Favor strong free cash flow yield and margin resilience over revenue growth.",
+            "Penalize leverage; reward buybacks funded by FCF (not debt).",
+        ],
+        "RISK_OFF": [
+            "Favor net cash, low beta, dividend coverage > 2x.",
+            "Avoid recently IPO'd names, low-quality cyclicals, and any story stocks.",
+        ],
+        "EARLY_CYCLE_REFLATION": [
+            "Favor cyclicals, small caps, operating leverage, and credit-sensitive names.",
+            "Quality compounders may underperform sector rotation early in the cycle.",
+        ],
+        "MELT_UP_OVERVALUED": [
+            "Demand wider margin of safety; raise the bar for valuation in BUY ratings.",
+            "Favor demonstrably durable moats over momentum stories.",
+            "Treat conviction with extra skepticism — sentiment is a tailwind that can reverse fast.",
+        ],
+        "MID_CYCLE_TIGHTENING": [
+            "Favor pricing power and short-cycle businesses; penalize rate-sensitive long duration.",
+            "Watch for margin compression from input costs hitting before pricing catches up.",
+        ],
+        "MID_CYCLE_NEUTRAL": [
+            "No strong macro tilt — let bottom-up fundamentals drive the call.",
+        ],
+    }
+    tilts = TILT_TABLE.get(tag, [])
+
+    summary = (
+        f"Regime: {regime.get('regime', '?')} | VIX {vix} | HY {hy}% | "
+        f"2Y/10Y {yc}% | Fed {fed.get('rate')}% ({fed_trend or '?'}) | "
+        f"CPI YoY {cpi_yoy}% | CAPE {cape.get('ratio')}x"
+    )
+    return {"tag": tag, "summary": summary, "tilts": tilts}
+
+
+# ---------------------------------------------------------------------------
+# Deterministic valuation math (no LLM arithmetic)
+# ---------------------------------------------------------------------------
+
+def _compute_valuation_math(company: dict, price_stats: dict | None,
+                             regime_tag: str) -> dict:
+    """Pure-Python valuation block fed into the stock prompt.
+
+    Computes:
+      - reverse-DCF implied perpetual growth at 10% required return
+      - bear/base/bull EPS scenarios anchored on current P/E and 3Y avg P/E
+      - probability-weighted expected return (probs nudged by regime + quality)
+    All numbers are derived deterministically — the LLM does not do arithmetic.
+    """
+    out: dict = {"available": False}
+    pe = company.get("pe_ratio")
+    pe3y = company.get("pe_3y_avg")
+    eg3 = company.get("earnings_growth_3y")  # %
+    price = company.get("price") or (price_stats or {}).get("current_price")
+    roic5 = company.get("roic_5y_avg")
+
+    if not price or not pe or pe <= 0:
+        return out
+
+    out["available"] = True
+    eps_ttm = round(price / pe, 4)
+    out["eps_ttm"] = eps_ttm
+
+    # Reverse DCF: P = E * (1+g) / (r - g) → g = (P*r - E) / (P + E)
+    # Assume required return r = 10%
+    r = 0.10
+    g_implied = (price * r - eps_ttm) / (price + eps_ttm)
+    out["reverse_dcf_implied_growth_pct"] = round(g_implied * 100, 1)
+    out["reverse_dcf_required_return_pct"] = round(r * 100, 1)
+
+    # Scenario fair value: anchor on the LOWER of (current P/E, 3Y avg P/E) for
+    # base case so we don't extrapolate elevated multiples.
+    pe_anchor = min(pe, pe3y) if pe3y and pe3y > 0 else pe
+
+    # 3Y CAGR fallback if growth missing
+    g_used = (eg3 or 0) / 100
+    # Cap growth at 25% — beyond that single-year figures are unreliable
+    g_used = max(min(g_used, 0.25), -0.25)
+
+    bear_eps = eps_ttm * (1 + g_used * 0.3)   # 30% of trend
+    base_eps = eps_ttm * (1 + g_used)
+    bull_eps = eps_ttm * (1 + g_used * 1.6)   # 60% upside on growth
+
+    # Multiple scenarios: bear = 0.7x anchor, base = anchor, bull = max(current, 3Y avg)
+    bear_pe = pe_anchor * 0.7
+    base_pe = pe_anchor
+    bull_pe = max(pe, pe3y or pe)
+
+    bear_fv = round(bear_eps * bear_pe, 2)
+    base_fv = round(base_eps * base_pe, 2)
+    bull_fv = round(bull_eps * bull_pe, 2)
+
+    out["scenarios"] = {
+        "bear": {"eps": round(bear_eps, 3), "pe": round(bear_pe, 2),
+                 "fair_value": bear_fv, "return_pct": round((bear_fv / price - 1) * 100, 1)},
+        "base": {"eps": round(base_eps, 3), "pe": round(base_pe, 2),
+                 "fair_value": base_fv, "return_pct": round((base_fv / price - 1) * 100, 1)},
+        "bull": {"eps": round(bull_eps, 3), "pe": round(bull_pe, 2),
+                 "fair_value": bull_fv, "return_pct": round((bull_fv / price - 1) * 100, 1)},
+    }
+
+    # Probability weighting — quality + regime tweaks the base/bull/bear split
+    p_bear, p_base, p_bull = 0.25, 0.50, 0.25
+    if roic5 is not None and roic5 >= 15:
+        p_bull += 0.05
+        p_bear -= 0.05
+    if roic5 is not None and roic5 < 5:
+        p_bear += 0.05
+        p_bull -= 0.05
+    if regime_tag in ("RISK_OFF", "STAGFLATION_LATE_CYCLE", "RECESSION_RISK_EASING"):
+        p_bear += 0.10
+        p_bull -= 0.05
+        p_base -= 0.05
+    if regime_tag == "EARLY_CYCLE_REFLATION":
+        p_bull += 0.10
+        p_bear -= 0.10
+    # Renormalize
+    total = p_bear + p_base + p_bull
+    p_bear, p_base, p_bull = p_bear / total, p_base / total, p_bull / total
+
+    expected_value = p_bear * bear_fv + p_base * base_fv + p_bull * bull_fv
+    expected_return = round((expected_value / price - 1) * 100, 1)
+    out["probabilities"] = {"bear": round(p_bear, 2), "base": round(p_base, 2),
+                            "bull": round(p_bull, 2)}
+    out["expected_value"] = round(expected_value, 2)
+    out["expected_return_pct"] = expected_return
+
+    # Margin of safety vs base case
+    out["margin_of_safety_vs_base_pct"] = round((base_fv / price - 1) * 100, 1)
+
+    return out
+
+
+def _format_valuation_math(v: dict) -> str:
+    if not v.get("available"):
+        return "Valuation math: insufficient inputs (missing price or P/E)."
+    s = v["scenarios"]
+    p = v["probabilities"]
+    return (
+        f"## Deterministic Valuation Math (Python-computed, no LLM arithmetic)\n"
+        f"  EPS TTM (price / P/E): {v['eps_ttm']}\n"
+        f"  Reverse-DCF implied growth at {v['reverse_dcf_required_return_pct']}% "
+        f"required return: {v['reverse_dcf_implied_growth_pct']}%\n"
+        f"  Scenarios (price → fair value):\n"
+        f"    BEAR (p={p['bear']}): EPS {s['bear']['eps']} × {s['bear']['pe']}x = "
+        f"${s['bear']['fair_value']} ({s['bear']['return_pct']:+.1f}%)\n"
+        f"    BASE (p={p['base']}): EPS {s['base']['eps']} × {s['base']['pe']}x = "
+        f"${s['base']['fair_value']} ({s['base']['return_pct']:+.1f}%)\n"
+        f"    BULL (p={p['bull']}): EPS {s['bull']['eps']} × {s['bull']['pe']}x = "
+        f"${s['bull']['fair_value']} ({s['bull']['return_pct']:+.1f}%)\n"
+        f"  Expected fair value (prob-weighted): ${v['expected_value']}\n"
+        f"  Expected return: {v['expected_return_pct']:+.1f}%\n"
+        f"  Margin of safety vs base case: {v['margin_of_safety_vs_base_pct']:+.1f}%"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Peer comparison (fundamentals-similarity, since CSV has no sector field)
+# ---------------------------------------------------------------------------
+
+def _find_peers(company: dict, k: int = 3) -> list[dict]:
+    """Find k closest peers by fundamental profile.
+
+    The Börsdata CSV has no sector/industry/market-cap columns, so we form a
+    'fundamentals peer set' — companies with similar quality (ROIC) and growth
+    profile (3Y earnings growth). This surfaces 'apples-to-apples' valuation
+    comparisons within the universe.
+    """
+    target_roic = company.get("roic")
+    target_eg = company.get("earnings_growth_3y")
+    target_id = company.get("id")
+    if target_roic is None or target_eg is None:
+        return []
+
+    # Bound ROIC search range to plausible business returns. The Börsdata feed
+    # produces nonsensical 1000%+ ROIC for companies with tiny invested capital.
+    # Match within ±15pp of the target's ROIC, clipped to [-30, 100].
+    target_roic_clip = max(-30, min(target_roic, 100))
+    roic_lo = target_roic_clip - 15
+    roic_hi = target_roic_clip + 15
+
+    universe = get_all_companies()
+    scored: list[tuple[float, dict]] = []
+    for c in universe:
+        if c.get("id") == target_id:
+            continue
+        roic = c.get("roic")
+        eg = c.get("earnings_growth_3y")
+        if roic is None or eg is None:
+            continue
+        if not (roic_lo <= roic <= roic_hi):
+            continue
+        # Need P/E for the comparison to be useful
+        if not c.get("pe_ratio") or c["pe_ratio"] <= 0 or c["pe_ratio"] > 80:
+            continue
+        # Distance: normalized euclidean on (ROIC, EG3Y). ROIC weighted higher.
+        d = ((roic - target_roic_clip) / 10) ** 2 * 1.5 + ((eg - target_eg) / 10) ** 2
+        scored.append((d, c))
+
+    scored.sort(key=lambda x: x[0])
+    return [c for _, c in scored[:k]]
+
+
+def _format_peers(target: dict, peers: list[dict]) -> str:
+    if not peers:
+        return ""
+    lines = ["## Fundamentals Peer Set (closest by ROIC + 3Y earnings growth)"]
+    headers = "  Company | P/E | P/E 3Y | ROIC | ROIC 5Y | EarnGrowth3Y | NetDebt/EBITDA | DivYld"
+    lines.append(headers)
+
+    def _row(c: dict, prefix: str = "  ") -> str:
+        def f(v, suf="", fmt=".1f"):
+            return f"{v:{fmt}}{suf}" if v is not None else "—"
+        return (
+            f"{prefix}{c.get('name', '?')[:30]} | "
+            f"{f(c.get('pe_ratio'), 'x')} | {f(c.get('pe_3y_avg'), 'x')} | "
+            f"{f(c.get('roic'), '%')} | {f(c.get('roic_5y_avg'), '%')} | "
+            f"{f(c.get('earnings_growth_3y'), '%', '+.1f')} | "
+            f"{f(c.get('net_debt_ebitda'), 'x', '+.1f')} | "
+            f"{f(c.get('dividend_yield'), '%')}"
+        )
+
+    lines.append(_row(target, prefix="  >> "))  # >> marks the target
+    for p in peers:
+        lines.append(_row(p))
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Verdict log (JSONL — for later hit-rate grading)
+# ---------------------------------------------------------------------------
+
+VERDICT_LOG_PATH = Path(__file__).parent.parent / ".cache" / "verdict_log.jsonl"
+
+
+def _append_verdict_log(entry: dict) -> None:
+    """Append one verdict to the JSONL log. Never raises."""
+    try:
+        VERDICT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with VERDICT_LOG_PATH.open("a") as f:
+            f.write(json.dumps(entry, default=str) + "\n")
+    except Exception as e:
+        logger.warning("Failed to append verdict log: %s", e)
+
+
+def read_verdict_log(limit: int = 500) -> list[dict]:
+    """Return the most recent N verdict log entries."""
+    if not VERDICT_LOG_PATH.exists():
+        return []
+    try:
+        with VERDICT_LOG_PATH.open() as f:
+            lines = f.readlines()
+        return [json.loads(line) for line in lines[-limit:] if line.strip()]
+    except Exception as e:
+        logger.warning("Failed to read verdict log: %s", e)
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Critique-and-revise pass
+# ---------------------------------------------------------------------------
+
+async def _critique_and_revise(stock_json: dict, data_block: str) -> dict:
+    """Skeptical PM pass: flag unsupported claims and return a corrected JSON.
+
+    Single round of self-critique. Cheap (small input) and catches the bulk
+    of fabricated numbers and contradictions.
+    """
+    if stock_json.get("parse_error"):
+        return stock_json
+
+    initial_str = json.dumps(stock_json, indent=2)[:10000]
+    name = stock_json.get("company_name", "?")
+
+    prompt = f"""You are a skeptical portfolio manager reviewing an analyst memo on {name}.
+
+You will see (1) the SOURCE DATA the analyst had, and (2) their MEMO as JSON.
+
+Your job:
+1. List every CLAIM in the memo that is not directly supported by a number/quote in the source data.
+2. List every MATH ERROR (wrong arithmetic, contradicted figures, units mismatched).
+3. Decide if revision is needed. If yes, produce a CORRECTED JSON in the same shape — fix unsupported claims by either removing them or grounding them in the actual data, and reconcile any math errors with the deterministic valuation math block.
+
+Be ruthless. If a claim cites a number that does not appear in the source, it is unsupported.
+If the verdict contradicts the deterministic valuation math (e.g. BUY when expected return is -20%), flag it and revise.
+
+===== SOURCE DATA =====
+{data_block[:18000]}
+===== END SOURCE =====
+
+===== ANALYST MEMO (JSON) =====
+{initial_str}
+===== END MEMO =====
+
+Respond with JSON only."""
+
+    raw = await _ollama_call_bounded(
+        prompt, num_predict=4096, temperature=0.1, timeout=300.0,
+        num_ctx=32768, json_schema=CRITIQUE_SCHEMA,
+    )
+    if not raw:
+        return stock_json
+
+    try:
+        critique = json.loads(raw)
+    except json.JSONDecodeError:
+        return stock_json
+
+    if not critique.get("needs_revision"):
+        # Attach critique notes for transparency even when no revision was made
+        stock_json["_critique"] = {
+            "unsupported_claims": critique.get("unsupported_claims", []),
+            "math_errors": critique.get("math_errors", []),
+            "revised": False,
+        }
+        return stock_json
+
+    revised = critique.get("revised") or {}
+    if not isinstance(revised, dict) or not revised:
+        # Critique flagged issues but didn't return a usable revision — keep original
+        stock_json["_critique"] = {
+            "unsupported_claims": critique.get("unsupported_claims", []),
+            "math_errors": critique.get("math_errors", []),
+            "revised": False,
+        }
+        return stock_json
+
+    # Merge: the revised dict wins on overlapping fields, but keep any extras
+    # the critic dropped (e.g. quant_scores, sources are attached later).
+    merged = {**stock_json, **revised}
+    merged["_critique"] = {
+        "unsupported_claims": critique.get("unsupported_claims", []),
+        "math_errors": critique.get("math_errors", []),
+        "revised": True,
+    }
+    return merged
+
+
 async def _analyze_stock_structured(
     company: dict,
     compressed_research: str,
@@ -1336,6 +1877,9 @@ async def _analyze_stock_structured(
     quant_scores: dict | None = None,
     edgar_summary: str = "",
     price_stats: dict | None = None,
+    valuation_math: dict | None = None,
+    peers_block: str = "",
+    regime_tilts: list[str] | None = None,
 ) -> dict | None:
     """Run structured JSON analysis for a single stock."""
     fundamentals = _format_stock_fundamentals(company)
@@ -1377,6 +1921,17 @@ Price & Risk Statistics:
   From 52W High: {price_stats.get('pct_from_52w_high', '?')}%
 """
 
+    valuation_section = ""
+    if valuation_math:
+        valuation_section = "\n" + _format_valuation_math(valuation_math) + "\n"
+
+    peers_section = f"\n{peers_block}\n" if peers_block else ""
+
+    tilts_section = ""
+    if regime_tilts:
+        tilts_section = "\nRegime tilts (apply when scoring this name):\n" + \
+            "\n".join(f"  - {t}" for t in regime_tilts) + "\n"
+
     prompt = f"""{STOCK_JSON_PROMPT.format(company_name=name)}
 
 Investment principles:
@@ -1384,26 +1939,39 @@ Investment principles:
 
 Macro context:
 {macro_context}
-
+{tilts_section}
 --- COMPANY DATA ---
 
 Börsdata Fundamentals:
 {fundamentals}
-{quant_section}{edgar_section}{price_section}
+{quant_section}{edgar_section}{price_section}{valuation_section}{peers_section}
 Web Research Brief:
 {compressed_research}
 
 --- END DATA ---
 
-Return ONLY valid JSON for {name}. No text before or after the JSON."""
+Return JSON for {name} matching the required schema."""
 
-    raw = await _ollama_call(
-        prompt, num_predict=6144, temperature=0.2, timeout=600.0, num_ctx=32768,
+    raw = await _ollama_call_bounded(
+        prompt, num_predict=6144, temperature=0.2, timeout=600.0,
+        num_ctx=32768, json_schema=STOCK_ANALYSIS_SCHEMA,
     )
     if not raw:
         return None
 
-    return _parse_stock_json(raw, name)
+    parsed = _parse_stock_json(raw, name)
+    # Schema-constrained output should always parse, but fall back gracefully.
+    if parsed.get("parse_error"):
+        return parsed
+
+    # Critique-and-revise pass — uses the same data block the analyst saw.
+    data_block = (
+        f"Börsdata Fundamentals:\n{fundamentals}\n{quant_section}"
+        f"{edgar_section}{price_section}{valuation_section}{peers_section}"
+        f"Web Research Brief:\n{compressed_research}"
+    )
+    parsed = await _critique_and_revise(parsed, data_block)
+    return parsed
 
 
 def _parse_stock_json(raw: str, company_name: str) -> dict:
@@ -1431,10 +1999,130 @@ def _parse_stock_json(raw: str, company_name: str) -> dict:
     }
 
 
+async def _process_one_stock(
+    company: dict,
+    research_results: dict[str, dict],
+    macro_context: str,
+    regime: dict,
+    principles: str,
+    quant_scores_map: dict,
+) -> dict | None:
+    """Full per-stock pipeline. Designed to run concurrently with peers."""
+    name = company.get("name", "")
+    stock_id = company.get("id", "")
+    research = research_results.get(name)
+
+    # Compress research
+    if research and research.get("lenses"):
+        logger.info("Compressing research for %s...", name)
+        compressed = await _compress_research(name, research["lenses"])
+        sources = research.get("sources", [])
+        if sources:
+            compressed += f"\n\nSources: {', '.join(sources[:8])}"
+    else:
+        compressed = "No web research data available for this company."
+
+    quant = quant_scores_map.get(stock_id)
+
+    # EDGAR fetch + per-filing extraction + trend synthesis
+    edgar_summary = ""
+    edgar_result = None
+    try:
+        logger.info("Fetching & summarizing EDGAR filings for %s...", name)
+        edgar_result = await summarize_company_filings(name)
+        if edgar_result and not edgar_result.get("error"):
+            parts = []
+            for f in edgar_result.get("filings", []):
+                if f.get("summary"):
+                    parts.append(f"--- {f['form']} (filed {f['date']}) ---\n{f['summary']}")
+            if edgar_result.get("trend_analysis"):
+                parts.append(
+                    f"--- QUARTERLY TREND SYNTHESIS (across all filings) ---\n"
+                    f"{edgar_result['trend_analysis']}"
+                )
+            edgar_summary = "\n\n".join(parts) if parts else ""
+    except Exception as e:
+        logger.warning("EDGAR fetch failed for %s: %s", name, e)
+
+    # Price history (best-effort)
+    price_stats = None
+    try:
+        ticker = await resolve_ticker(name)
+        if ticker:
+            logger.info("Fetching price history for %s (%s)...", name, ticker)
+            price_data = await get_price_history(ticker, range_str="1y", interval="1d")
+            if price_data.get("stats"):
+                price_stats = price_data["stats"]
+                price_stats["period"] = "1Y"
+    except Exception as e:
+        logger.warning("Price history failed for %s: %s", name, e)
+
+    # Deterministic valuation math + peer set (pure Python, fast)
+    valuation_math = _compute_valuation_math(company, price_stats, regime.get("tag", "UNKNOWN"))
+    peers = _find_peers(company, k=3)
+    peers_block = _format_peers(company, peers)
+
+    logger.info("Analyzing %s (structured + critique)...", name)
+    result = await _analyze_stock_structured(
+        company, compressed, macro_context, principles,
+        quant_scores=quant, edgar_summary=edgar_summary, price_stats=price_stats,
+        valuation_math=valuation_math, peers_block=peers_block,
+        regime_tilts=regime.get("tilts", []),
+    )
+    if not result:
+        return None
+
+    if quant:
+        result["quant_scores"] = quant
+    if price_stats:
+        result["price_stats"] = price_stats
+    if research and research.get("sources"):
+        result["sources"] = research["sources"][:8]
+    if valuation_math.get("available"):
+        result["valuation_math"] = valuation_math
+    if peers:
+        result["peers"] = [
+            {k: p.get(k) for k in ("name", "id", "pe_ratio", "pe_3y_avg",
+                                    "roic", "roic_5y_avg", "earnings_growth_3y",
+                                    "net_debt_ebitda", "dividend_yield")}
+            for p in peers
+        ]
+    result["regime_tag"] = regime.get("tag")
+    if edgar_result and not edgar_result.get("error"):
+        result["edgar_filings"] = {
+            "filing_count": edgar_result.get("filing_count", {}),
+            "filings": [
+                {"form": f["form"], "date": f["date"], "url": f.get("url", "")}
+                for f in edgar_result.get("filings", [])
+            ],
+            "trend_analysis": edgar_result.get("trend_analysis", ""),
+        }
+
+    # Append verdict to the JSONL log so we can grade hit rate later.
+    if result.get("verdict"):
+        _append_verdict_log({
+            "date": date.today().isoformat(),
+            "stock_id": stock_id,
+            "company": name,
+            "price": (price_stats or {}).get("current_price") or company.get("price"),
+            "verdict": result.get("verdict"),
+            "conviction": result.get("conviction"),
+            "regime_tag": regime.get("tag"),
+            "expected_return_pct": valuation_math.get("expected_return_pct"),
+            "fair_value_base": (valuation_math.get("scenarios") or {}).get("base", {}).get("fair_value"),
+            "model": settings.ollama_model,
+            "revised": (result.get("_critique") or {}).get("revised", False),
+        })
+
+    return result
+
+
 async def generate_stock_analyses(stock_ids: list[str]) -> dict:
     """Generate structured stock analyses independently from macro.
 
-    Returns {stocks: [{structured JSON per stock}], error, model, date}.
+    Per-stock work runs concurrently (bounded by the Ollama semaphore so the
+    local GPU isn't saturated). Returns
+    {stocks: [...], regime, portfolio_risk, error, model, date}.
     """
     cache_key = f"stocks_{'_'.join(sorted(stock_ids))}"
     if cache_key in _cache:
@@ -1449,107 +2137,48 @@ async def generate_stock_analyses(stock_ids: list[str]) -> dict:
             "date": date.today().isoformat(),
         }
 
-    # Web research (all companies)
+    # Web research, macro brief, regime tag, principles, quant scores: parallel
     company_names = [c.get("name", "") for c in selected if c.get("name")]
+    research_task = research_companies(company_names) if company_names else None
+    macro_brief_task = _build_macro_context_brief()
+    regime_task = _build_regime_tag()
+
     research_results: dict[str, dict] = {}
-    if company_names:
-        try:
-            logger.info("Running web research for %d stocks...", len(company_names))
-            results = await research_companies(company_names)
+    try:
+        results, macro_context, regime = await asyncio.gather(
+            research_task if research_task else _noop_list(),
+            macro_brief_task,
+            regime_task,
+        )
+        if results:
             for r in results:
                 research_results[r["company"]] = r
-        except Exception as e:
-            logger.warning("Web research failed: %s", e)
+    except Exception as e:
+        logger.warning("Pre-stock setup failed: %s", e)
+        macro_context = "Macro data unavailable."
+        regime = {"tag": "UNKNOWN", "tilts": [], "summary": ""}
 
-    # Build a short macro context (just key numbers, not full analysis)
-    macro_context = await _build_macro_context_brief()
     principles = _load_investment_principles()
-
-    # Compute quant factor scores for selected stocks
     quant_scores_map = get_scores_for_stocks(stock_ids)
     portfolio_risk = compute_portfolio_risk(stock_ids) if len(stock_ids) > 1 else None
 
-    # Per-stock: compress → structured analysis
-    stock_results = []
-    for company in selected:
-        name = company.get("name", "")
-        stock_id = company.get("id", "")
-        research = research_results.get(name)
-
-        # Compress research
-        if research and research.get("lenses"):
-            logger.info("Compressing research for %s...", name)
-            compressed = await _compress_research(name, research["lenses"])
-            sources = research.get("sources", [])
-            if sources:
-                compressed += f"\n\nSources: {', '.join(sources[:8])}"
-        else:
-            compressed = "No web research data available for this company."
-
-        # Get quant scores for this stock
-        quant = quant_scores_map.get(stock_id)
-
-        # Fetch & summarize EDGAR filings (4 10-Qs + 1 10-K, with Ollama summarization)
-        edgar_summary = ""
-        edgar_result = None
-        try:
-            logger.info("Fetching & summarizing EDGAR filings for %s...", name)
-            edgar_result = await summarize_company_filings(name)
-            if edgar_result and not edgar_result.get("error"):
-                parts = []
-                for f in edgar_result.get("filings", []):
-                    if f.get("summary"):
-                        parts.append(f"--- {f['form']} (filed {f['date']}) ---\n{f['summary']}")
-                if edgar_result.get("trend_analysis"):
-                    parts.append(
-                        f"--- QUARTERLY TREND SYNTHESIS (across all filings) ---\n"
-                        f"{edgar_result['trend_analysis']}"
-                    )
-                edgar_summary = "\n\n".join(parts) if parts else ""
-        except Exception as e:
-            logger.warning("EDGAR fetch failed for %s: %s", name, e)
-
-        # Fetch price history & stats (best-effort)
-        price_stats = None
-        try:
-            ticker = await resolve_ticker(name)
-            if ticker:
-                logger.info("Fetching price history for %s (%s)...", name, ticker)
-                price_data = await get_price_history(ticker, range_str="1y", interval="1d")
-                if price_data.get("stats"):
-                    price_stats = price_data["stats"]
-                    price_stats["period"] = "1Y"
-        except Exception as e:
-            logger.warning("Price history failed for %s: %s", name, e)
-
-        # Structured analysis
-        logger.info("Analyzing %s (structured)...", name)
-        result = await _analyze_stock_structured(
-            company, compressed, macro_context, principles,
-            quant_scores=quant, edgar_summary=edgar_summary, price_stats=price_stats,
+    # Run per-stock pipelines concurrently. The Ollama semaphore inside
+    # _ollama_call_bounded keeps GPU pressure manageable.
+    tasks = [
+        _process_one_stock(
+            c, research_results, macro_context, regime, principles, quant_scores_map,
         )
-
-        if result:
-            # Attach quant scores, price stats, sources, and EDGAR data to result
-            if quant:
-                result["quant_scores"] = quant
-            if price_stats:
-                result["price_stats"] = price_stats
-            if research and research.get("sources"):
-                result["sources"] = research["sources"][:8]
-            if edgar_result and not edgar_result.get("error"):
-                result["edgar_filings"] = {
-                    "filing_count": edgar_result.get("filing_count", {}),
-                    "filings": [
-                        {"form": f["form"], "date": f["date"], "url": f.get("url", "")}
-                        for f in edgar_result.get("filings", [])
-                    ],
-                    "trend_analysis": edgar_result.get("trend_analysis", ""),
-                }
-            stock_results.append(result)
+        for c in selected
+    ]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    stock_results = [r for r in results if isinstance(r, dict)]
+    for r in results:
+        if isinstance(r, Exception):
+            logger.error("Per-stock pipeline crashed: %s", r)
 
     output = {
         "stocks": stock_results,
+        "regime": regime,
         "portfolio_risk": portfolio_risk,
         "error": None,
         "model": settings.ollama_model,
@@ -1557,6 +2186,10 @@ async def generate_stock_analyses(stock_ids: list[str]) -> dict:
     }
     _cache[cache_key] = output
     return output
+
+
+async def _noop_list() -> list:
+    return []
 
 
 async def _build_macro_context_brief() -> str:
@@ -1644,6 +2277,8 @@ def _stock_json_to_markdown(s: dict) -> str:
         ("revenue_growth", "Revenue Growth"),
         ("margin_trends", "Margin Trends"),
         ("valuation_summary", "Valuation"),
+        ("peer_relative", "Peer Comparison"),
+        ("economic_profit", "Economic Profit (Mauboussin)"),
         ("competitive_moat", "Competitive Moat"),
         ("management_tone", "Management Tone"),
         ("insider_activity", "Insider Activity"),

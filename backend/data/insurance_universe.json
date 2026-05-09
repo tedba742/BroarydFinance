@@ -1,0 +1,185 @@
+{
+  "_comment": "Curated universe of best-in-class P&C / specialty insurance compounders. Combined ratios are most-recent reported FY values seeded from initial research. Re-run AI analysis to refresh. EDGAR availability: True only for SEC filers (US/Bermuda); others file with local regulators and rely on web research.",
+  "_methodology": "Sub-90% combined ratio is exceptional. Sub-95% is acceptable. Above 100% means losing money on underwriting. Compounders combine sub-95% CR with mid-teens-or-better ROE through cycles.",
+  "companies": [
+    {
+      "name": "Coface",
+      "ticker": "COFA",
+      "exchange": "EPA",
+      "country": "FR",
+      "type": "Credit",
+      "combined_ratio_latest": 65.5,
+      "edgar_eligible": false,
+      "notes": "Trade credit insurer; CR benefits from low loss ratio in benign credit environment. Cycle-sensitive \u2014 watch HY spread. || refresh: Coface reported a net combined ratio of 65.5 for FY 2024, up 1.2 ppt. The company also reported an annualized RoATE of 13.9.",
+      "last_refreshed_at": "2026-05-09",
+      "last_refresh_confidence": "HIGH",
+      "last_refresh_sources": [
+        "https://www.coface.com/investors/regulated-information/annual-reports",
+        "https://www.coface.jp/en/content/download/82746/file/2025%2007%2031%20PR%20results%20H1-2025%20COFACE.pdf",
+        "https://www.biia.com/coface-2024-annual-results-business-information-double-digit-growth-16-3/"
+      ],
+      "roe_latest": 13.9
+    },
+    {
+      "name": "Admiral Group",
+      "ticker": "ADM",
+      "exchange": "LON",
+      "country": "GB",
+      "type": "P&C",
+      "subtype": "Motor",
+      "combined_ratio_latest": 87.4,
+      "roe_latest": 56,
+      "edgar_eligible": false,
+      "notes": "UK motor specialist. ROE 53% \u2014 best-in-class. Lean cost base, ancillary income, partner reinsurance model. || refresh: Admiral Group reported a combined ratio of 87.4% and a return on equity of 56% for FY 2024, alongside a 28% increase in turnover and a 90% increase in profit.",
+      "last_refreshed_at": "2026-05-09",
+      "last_refresh_confidence": "HIGH",
+      "last_refresh_sources": [
+        "https://www.admiralgroup.co.uk/news-releases/news-release-details/annual-financial-report-0",
+        "https://companiesmarketcap.com/admiral-group/annual-reports/",
+        "https://finance.yahoo.com/news/annual-financial-report-070000038.html"
+      ]
+    },
+    {
+      "name": "Tryg",
+      "ticker": "TRYG",
+      "exchange": "CPH",
+      "country": "DK",
+      "type": "P&C",
+      "combined_ratio_latest": 87.4,
+      "edgar_eligible": false,
+      "notes": "Scandinavian P&C compounder with multi-year sub-85% CR. Disciplined pricing, low CAT exposure. || refresh: The latest reported combined ratio for Tryg (TRYG) is 87.4% for FY 2024, indicating an underwriting profit.",
+      "last_refreshed_at": "2026-05-09",
+      "last_refresh_confidence": "HIGH",
+      "last_refresh_sources": [
+        "https://tryg.com/en/downloads-2024",
+        "https://live.euronext.com/sites/default/files/company_press_releases/attachments_oslo/2026/02/05/664890_Annual%20report%202025%20-%20Tryg%20Forsikring%20AS.pdf",
+        "https://www.publicnow.com/view/8A961DE629CB3419D680E7C516211BF0332EAFF9"
+      ]
+    },
+    {
+      "name": "White Mountains",
+      "ticker": "WTM",
+      "exchange": "NYSE",
+      "country": "US",
+      "type": "P&C",
+      "subtype": "Specialty/Reinsurance",
+      "combined_ratio_latest": 92.2,
+      "edgar_eligible": true,
+      "notes": "Holdco with Ark Insurance (specialty reinsurance) at ~83% CR plus other underwriting subs. Buffett-style capital allocation. || refresh: White Mountains reported a combined ratio of 92.2% for FY 2024, indicating an underwriting profit. ROE was not explicitly stated in the provided text.",
+      "last_refreshed_at": "2026-05-09",
+      "last_refresh_confidence": "HIGH",
+      "last_refresh_sources": [
+        "https://investor.whitemountains.com/",
+        "https://www.sec.gov/Archives/edgar/data/776867/000162828026012603/wtm-20251231.htm",
+        "https://stocklight.com/stocks/us/nyse-wtm/white-mountains-insurance-group/annual-reports/nyse-wtm-2025-10K-25682949.pdf"
+      ]
+    },
+    {
+      "name": "Gjensidige Forsikring",
+      "ticker": "GJF",
+      "exchange": "OSE",
+      "country": "NO",
+      "type": "P&C",
+      "combined_ratio_latest": 86.8,
+      "edgar_eligible": false,
+      "notes": "Norwegian P&C leader. Beat <84% CR target. High dividend payout. || refresh: The Annual Report for FY 2024 indicates a combined ratio of 86.8.",
+      "roe_latest": 26.55,
+      "last_refreshed_at": "2026-05-09",
+      "last_refresh_confidence": "HIGH",
+      "last_refresh_sources": [
+        "https://companiesmarketcap.com/gjensidige-forsikring/annual-reports/",
+        "https://www.gjensidige.dk/om-os/rapporter-og-afgorelser",
+        "https://live.euronext.com/en/products/equities/company-news/2025-02-14-annual-report-2024"
+      ]
+    },
+    {
+      "name": "Sampo",
+      "ticker": "SAMPO",
+      "exchange": "HEL",
+      "country": "FI",
+      "type": "P&C",
+      "subtype": "Composite/Nordic",
+      "combined_ratio_latest": 83.6,
+      "edgar_eligible": false,
+      "notes": "Finnish composite (If P&C). Beat <85% CR target. Recently demerged from Nordea."
+    },
+    {
+      "name": "Protector Forsikring",
+      "ticker": "PROT",
+      "exchange": "OSE",
+      "country": "NO",
+      "type": "P&C",
+      "combined_ratio_latest": 84.7,
+      "edgar_eligible": false,
+      "notes": "Niche commercial insurer. Crushed 91% target \u2014 multi-year sub-90% CR streak. Disciplined underwriting culture."
+    },
+    {
+      "name": "Chubb",
+      "ticker": "CB",
+      "exchange": "NYSE",
+      "country": "US",
+      "type": "P&C",
+      "subtype": "Global Specialty",
+      "combined_ratio_latest": 85.7,
+      "edgar_eligible": true,
+      "notes": "Record P&C combined ratio. Global commercial specialist, high-net-worth personal lines. Berkshire holds significant stake."
+    },
+    {
+      "name": "Arch Capital",
+      "ticker": "ACGL",
+      "exchange": "NASDAQ",
+      "country": "BM",
+      "type": "Reinsurance",
+      "combined_ratio_latest": 86.0,
+      "edgar_eligible": true,
+      "notes": "FY 85-87% incl. CA wildfires. Q3 was 79.8%. Insurance + Reinsurance + Mortgage segments."
+    },
+    {
+      "name": "Progressive",
+      "ticker": "PGR",
+      "exchange": "NYSE",
+      "country": "US",
+      "type": "P&C",
+      "subtype": "Auto",
+      "combined_ratio_latest": 87.4,
+      "roe_latest": 40.0,
+      "edgar_eligible": true,
+      "notes": "US auto leader. ROE 40%. Telematics/Snapshot data advantage. Direct distribution at scale."
+    },
+    {
+      "name": "Intact Financial",
+      "ticker": "IFC",
+      "exchange": "TSE",
+      "country": "CA",
+      "type": "P&C",
+      "combined_ratio_latest": 88.2,
+      "roe_latest": 19.5,
+      "edgar_eligible": false,
+      "notes": "Canadian P&C leader. ROE 19.5%. Diversified personal + commercial lines. Acquired RSA UK&I."
+    },
+    {
+      "name": "Solid F\u00f6rs\u00e4kring",
+      "ticker": "SFAB",
+      "exchange": "STO",
+      "country": "SE",
+      "type": "P&C",
+      "subtype": "Specialty",
+      "combined_ratio_latest": 89.9,
+      "combined_ratio_adjusted": 89.0,
+      "edgar_eligible": false,
+      "notes": "Swedish specialty/affinity insurer. Adjusted CR 89.0%. Smaller, higher-growth name."
+    },
+    {
+      "name": "Fairfax Financial",
+      "ticker": "FFH",
+      "exchange": "TSE",
+      "country": "CA",
+      "type": "Composite",
+      "subtype": "Berkshire-style",
+      "combined_ratio_latest": 93.0,
+      "edgar_eligible": false,
+      "edgar_secondary_ticker": "FRFHF",
+      "notes": "CR 93% despite $1.2bn wildfire losses \u2014 strong absolute. Composite holding (Allied World, Odyssey, Brit) + investment portfolio. Files 40-F as foreign private issuer."
+    }
+  ]
+}

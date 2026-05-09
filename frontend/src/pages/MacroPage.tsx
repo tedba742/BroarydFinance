@@ -4,6 +4,9 @@ import {
   useM2, useDXY, useSentiment, useCreditHealth, useInflation, useLabor,
   useLeadingIndicators, useCorrelations, useCapitalFlows, useCycles,
   useQualitySpread, useNetLiquidity, useRecessionWatch,
+  useCommodityShortage, useEUSentiment, useNordicMacro, useHousingStarts, useMoneyVelocity,
+  useOilFutures, useFinancialConditions, useVIXTermStructure,
+  useCreditExcess, useMarketTemperature,
 } from "../api/macro";
 import BuffettCard from "../components/macro/BuffettCard";
 import CurrencyGrid from "../components/macro/CurrencyGrid";
@@ -26,6 +29,16 @@ import CyclePanel from "../components/macro/CyclePanel";
 import QualitySpreadCard from "../components/macro/QualitySpreadCard";
 import NetLiquidityCard from "../components/macro/NetLiquidityCard";
 import RecessionWatchCard from "../components/macro/RecessionWatchCard";
+import CommodityShortagePanel from "../components/macro/CommodityShortagePanel";
+import EUSentimentPanel from "../components/macro/EUSentimentPanel";
+import NordicMacroCard from "../components/macro/NordicMacroCard";
+import HousingStartsCard from "../components/macro/HousingStartsCard";
+import MoneyVelocityCard from "../components/macro/MoneyVelocityCard";
+import OilFuturesPanel from "../components/macro/OilFuturesPanel";
+import MarketTemperaturePanel from "../components/macro/MarketTemperaturePanel";
+import FinancialConditionsCard from "../components/macro/FinancialConditionsCard";
+import VIXTermStructureCard from "../components/macro/VIXTermStructureCard";
+import CreditExcessCard from "../components/macro/CreditExcessCard";
 import SectionHeader from "../components/shared/SectionHeader";
 import LoadingSpinner from "../components/shared/LoadingSpinner";
 import ErrorBanner from "../components/shared/ErrorBanner";
@@ -52,6 +65,16 @@ export default function MacroPage() {
   const qualitySpread = useQualitySpread();
   const netLiquidity = useNetLiquidity();
   const recessionWatch = useRecessionWatch();
+  const commodityShortage = useCommodityShortage();
+  const euSentiment = useEUSentiment();
+  const nordicMacro = useNordicMacro();
+  const housingStarts = useHousingStarts();
+  const moneyVelocity = useMoneyVelocity();
+  const oilFutures = useOilFutures();
+  const marketTemp = useMarketTemperature();
+  const financialCond = useFinancialConditions();
+  const vixTS = useVIXTermStructure();
+  const creditExcess = useCreditExcess();
   const currencies = useCurrencies();
 
   return (
@@ -72,6 +95,17 @@ export default function MacroPage() {
       </section>
 
       <section className="page__section">
+        <h3 className="page__section-title">Market Temperature (Marks)</h3>
+        <p className="page__section-subtitle">
+          Howard Marks' "taking the temperature" composite. Combines financial conditions, VIX term structure,
+          credit excess, and quality spreads into a single cycle position reading. High = excess, low = fear.
+        </p>
+        {marketTemp.isLoading && <LoadingSpinner />}
+        {marketTemp.error && <ErrorBanner message="Failed to load market temperature." />}
+        {marketTemp.data && <MarketTemperaturePanel data={marketTemp.data} />}
+      </section>
+
+      <section className="page__section">
         <h3 className="page__section-title">Recession Watch</h3>
         <p className="page__section-subtitle">
           Sahm Rule, yield curve, bank lending, delinquencies, profit margins, term premium, and inflation expectations.
@@ -80,6 +114,39 @@ export default function MacroPage() {
         {recessionWatch.isLoading && <LoadingSpinner />}
         {recessionWatch.error && <ErrorBanner message="Failed to load recession watch data." />}
         {recessionWatch.data && <RecessionWatchCard data={recessionWatch.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Financial Conditions (NFCI)</h3>
+        <p className="page__section-subtitle">
+          Chicago Fed National Financial Conditions Index. Negative = loose (easy credit, risk-on).
+          Positive = tight (constrained credit, risk-off). Marks: loose conditions breed the worst loans.
+        </p>
+        {financialCond.isLoading && <LoadingSpinner />}
+        {financialCond.error && <ErrorBanner message="Failed to load financial conditions." />}
+        {financialCond.data && <FinancialConditionsCard data={financialCond.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">VIX Term Structure</h3>
+        <p className="page__section-subtitle">
+          Contango (spot &lt; 3M) = complacency, the market expects calm. Backwardation (spot &gt; 3M) = fear,
+          the market is more scared of now than the future. Marks: "Risk is highest when perception of risk is lowest."
+        </p>
+        {vixTS.isLoading && <LoadingSpinner />}
+        {vixTS.error && <ErrorBanner message="Failed to load VIX term structure." />}
+        {vixTS.data && <VIXTermStructureCard data={vixTS.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Credit Excess (CCC Spread)</h3>
+        <p className="page__section-subtitle">
+          When the CCC-BB spread compresses, investors are reaching for yield in the worst junk — peak credit cycle.
+          When it widens, fear is real. The 5-year percentile shows how extreme the current reading is.
+        </p>
+        {creditExcess.isLoading && <LoadingSpinner />}
+        {creditExcess.error && <ErrorBanner message="Failed to load credit excess data." />}
+        {creditExcess.data && <CreditExcessCard data={creditExcess.data} />}
       </section>
 
       <section className="page__section">
@@ -113,6 +180,47 @@ export default function MacroPage() {
       </section>
 
       <section className="page__section">
+        <h3 className="page__section-title">Global Leading Indicators</h3>
+        <p className="page__section-subtitle">
+          OECD Composite Leading Indicators for US, Europe, and Nordics. CLI above 100 = expansion, below = contraction. Plus ZEW financial sentiment.
+        </p>
+        {euSentiment.isLoading && <LoadingSpinner />}
+        {euSentiment.error && <ErrorBanner message="Failed to load EU sentiment data." />}
+        {euSentiment.data && <EUSentimentPanel data={euSentiment.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Nordic Macro</h3>
+        <p className="page__section-subtitle">
+          Sweden: CPIF inflation, unemployment, GDP growth, Riksbank rate. Norway: industrial production. The Nordic economies you invest in.
+        </p>
+        {nordicMacro.isLoading && <LoadingSpinner />}
+        {nordicMacro.error && <ErrorBanner message="Failed to load Nordic macro data." />}
+        {nordicMacro.data && <NordicMacroCard data={nordicMacro.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Commodity Shortage Monitor</h3>
+        <p className="page__section-subtitle">
+          Tracks supply tightness across oil, copper, natural gas, and lumber. Rising prices + high volatility + trend acceleration = shortage risk. Baltic Dry Index for shipping demand.
+        </p>
+        {commodityShortage.isLoading && <LoadingSpinner />}
+        {commodityShortage.error && <ErrorBanner message="Failed to load commodity shortage data." />}
+        {commodityShortage.data && <CommodityShortagePanel data={commodityShortage.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Oil Futures Curve</h3>
+        <p className="page__section-subtitle">
+          Forward curve shape reveals market structure. Backwardation = tight supply, physical demand strong.
+          Contango = ample supply, storage economics. Brent-WTI spread reflects global vs US dynamics.
+        </p>
+        {oilFutures.isLoading && <LoadingSpinner />}
+        {oilFutures.error && <ErrorBanner message="Failed to load oil futures data." />}
+        {oilFutures.data && <OilFuturesPanel data={oilFutures.data} />}
+      </section>
+
+      <section className="page__section">
         <h3 className="page__section-title">Inflation & Real Yields</h3>
         <p className="page__section-subtitle">
           CPI trend, market inflation expectations (breakevens), and real cost of capital (TIPS yield).
@@ -140,6 +248,16 @@ export default function MacroPage() {
         {netLiquidity.isLoading && <LoadingSpinner />}
         {netLiquidity.error && <ErrorBanner message="Failed to load net liquidity data." />}
         {netLiquidity.data && <NetLiquidityCard data={netLiquidity.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Money Velocity</h3>
+        <p className="page__section-subtitle">
+          M2 alone misleads — velocity shows if money is actually circulating. Falling velocity + rising M2 = trapped liquidity (deflationary). Rising velocity = inflationary.
+        </p>
+        {moneyVelocity.isLoading && <LoadingSpinner />}
+        {moneyVelocity.error && <ErrorBanner message="Failed to load money velocity data." />}
+        {moneyVelocity.data && <MoneyVelocityCard data={moneyVelocity.data} />}
       </section>
 
       <section className="page__section">
@@ -210,6 +328,16 @@ export default function MacroPage() {
         {labor.isLoading && <LoadingSpinner />}
         {labor.error && <ErrorBanner message="Failed to load labor data." />}
         {labor.data && <LaborCard data={labor.data} />}
+      </section>
+
+      <section className="page__section">
+        <h3 className="page__section-title">Housing Starts</h3>
+        <p className="page__section-subtitle">
+          Best US leading indicator you can get for free. Total + single-family starts. Leads employment by 12 months, GDP by 9 months. Starts/permits ratio shows builder confidence.
+        </p>
+        {housingStarts.isLoading && <LoadingSpinner />}
+        {housingStarts.error && <ErrorBanner message="Failed to load housing starts data." />}
+        {housingStarts.data && <HousingStartsCard data={housingStarts.data} />}
       </section>
 
       <section className="page__section">
