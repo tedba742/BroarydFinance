@@ -56,7 +56,7 @@ All free, no API keys needed:
 ### 1. Clone
 
 ```bash
-git clone https://github.com/YOUR_USER/BroarydFinance.git
+git clone https://github.com/tedba742/BroarydFinance.git
 cd BroarydFinance
 ```
 
